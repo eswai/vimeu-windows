@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>VimeuHost</AssemblyName>
+    <RootNamespace>Vimeu.Host</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Vimeu.Dict\Vimeu.Dict.csproj" />
+    <ProjectReference Include="..\Vimeu.UserDict\Vimeu.UserDict.csproj" />
+    <ProjectReference Include="..\Vimeu.Engine\Vimeu.Engine.csproj" />
+    <ProjectReference Include="..\Vimeu.Input\Vimeu.Input.csproj" />
+    <ProjectReference Include="..\Vimeu.Ipc\Vimeu.Ipc.csproj" />
+  </ItemGroup>
+</Project>

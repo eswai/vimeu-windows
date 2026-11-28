@@ -1,0 +1,14 @@
+# Build outputs
+bin/
+obj/
+dist/
+.vs/
+*.user
+*.suo
+
+# Dictionary data (generated or copied from Mozc)
+dict/
+
+# Test results
+TestResults/
+*.trx
