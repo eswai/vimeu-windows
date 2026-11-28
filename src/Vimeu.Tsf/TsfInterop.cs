@@ -409,3 +409,59 @@ public partial interface ITfCategoryMgr
     [PreserveSig] int GetGUID(uint guidatom, out Guid pguid);
     [PreserveSig] int IsEqualTfGuidAtom(uint guidatom, in Guid rguid, out int pfEqual);
 }
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+public unsafe struct TfLangBarItemInfo
+{
+    public Guid ClsidService;
+    public Guid GuidItem;
+    public uint DwStyle;
+    public uint UlSort;
+    public fixed char SzDescription[32];
+}
+
+[GeneratedComInterface]
+[Guid("57DBE1A0-DE25-11D2-AFDD-00105A2799B5")]
+public partial interface ITfLangBarItemSink
+{
+    [PreserveSig] int OnUpdate(uint dwFlags);
+}
+
+[GeneratedComInterface]
+[Guid("73540D69-EDEB-4EE9-96C9-23AA30B25916")]
+public partial interface ITfLangBarItem
+{
+    [PreserveSig] int GetInfo(out TfLangBarItemInfo pInfo);
+    [PreserveSig] int GetStatus(out uint pdwStatus);
+    [PreserveSig] int Show([MarshalAs(UnmanagedType.Bool)] bool fShow);
+    [PreserveSig] int GetTooltipString(out nint pbstrToolTip);
+}
+
+[GeneratedComInterface]
+[Guid("28C7F1D0-DE25-11D2-AFDD-00105A2799B5")]
+public partial interface ITfLangBarItemButton : ITfLangBarItem
+{
+    [PreserveSig] int OnClick(int click, Win32Point pt, in Win32Rect prcArea);
+    [PreserveSig] int InitMenu(nint pMenu);
+    [PreserveSig] int OnMenuSelect(uint wID);
+    [PreserveSig] int GetIcon(out nint phIcon);
+    [PreserveSig] int GetText(out nint pbstrText);
+}
+
+[GeneratedComInterface]
+[Guid("BA468C55-9956-4FB1-A59D-52A7DD7CC6AA")]
+public partial interface ITfLangBarItemMgr
+{
+    [PreserveSig] int EnumItems(out nint ppEnum);
+    [PreserveSig] int GetItem(in Guid rguid, out ITfLangBarItem? ppItem);
+    [PreserveSig] int AddItem(ITfLangBarItem punk);
+    [PreserveSig] int RemoveItem(ITfLangBarItem punk);
+    [PreserveSig] int AdviseItemSink(ITfLangBarItemSink punk, out uint pdwCookie, in Guid rguidItem);
+    [PreserveSig] int UnadviseItemSink(uint dwCookie);
+    [PreserveSig] int GetItemFloatingRect(uint dwThreadId, in Guid rguid, out Win32Rect prc);
+    [PreserveSig] int GetItemsStatus(uint ulCount, in Guid prgguid, out uint pdwStatus);
+    [PreserveSig] int GetItemNum(out uint pdwCount);
+    [PreserveSig] int GetItems(uint ulCount, nint ppItem, nint pInfo, nint pdwStatus, out uint pcFetched);
+    [PreserveSig] int AdviseItemsSink(uint ulCount, nint ppunk, nint pguidItem, nint pdwCookie);
+    [PreserveSig] int UnadviseItemsSink(uint ulCount, nint pdwCookie);
+}

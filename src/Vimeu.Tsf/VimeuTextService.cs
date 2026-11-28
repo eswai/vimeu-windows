@@ -30,6 +30,8 @@ public sealed partial class VimeuTextService :
     private uint _openCloseSinkCookie = TsfConstants.TF_INVALID_COOKIE;
     private uint _inputAttrAtom;
     private uint _convertedAttrAtom;
+    private ITfLangBarItemMgr? _langBarMgr;
+    private LangBarIndicator? _langBarIndicator;
     private ITfComposition? _composition;
     private ITfContext? _focusedContext;
     private PipeClient? _pipe;
@@ -142,6 +144,7 @@ public sealed partial class VimeuTextService :
         // Sync initial IME Open/Close compartment ("あ" / "A")
         SyncOpenCloseFromCompartment();
         SetConversionModeCompartment();
+        InitLangBarIndicator();
 
         if (ptim.GetFocus(out ITfDocumentMgr? docMgr) == TsfConstants.S_OK && docMgr is not null)
         {
@@ -169,6 +172,13 @@ public sealed partial class VimeuTextService :
         {
             _ = compSource.UnadviseSink(_openCloseSinkCookie);
             _openCloseSinkCookie = TsfConstants.TF_INVALID_COOKIE;
+        }
+
+        if (_langBarMgr is not null && _langBarIndicator is not null)
+        {
+            _ = _langBarMgr.RemoveItem(_langBarIndicator);
+            _langBarIndicator = null;
+            _langBarMgr = null;
         }
 
         _pipe?.Send(new IpcRequest(0, IpcRequestKind.CloseSession, SessionId: _sessionId));
@@ -264,6 +274,7 @@ public sealed partial class VimeuTextService :
             {
                 _isOpen = newOpen;
                 WriteOpenCloseCompartment(newOpen);
+                _langBarIndicator?.NotifyUpdated();
             }
             if (NeedsEditSession(res))
             {
@@ -544,7 +555,34 @@ public sealed partial class VimeuTextService :
         {
             _isOpen = val.IntVal != 0;
             _pipe?.Send(new IpcRequest(0, IpcRequestKind.SetOpen, SessionId: _sessionId, Flag: _isOpen));
+            _langBarIndicator?.NotifyUpdated();
         }
+    }
+
+    private void InitLangBarIndicator()
+    {
+        if (_threadMgr is ITfLangBarItemMgr mgr)
+        {
+            _langBarMgr = mgr;
+            _langBarIndicator = new LangBarIndicator(() => _isOpen, ToggleOpenFromLangBar);
+            _ = _langBarMgr.AddItem(_langBarIndicator);
+            _langBarIndicator.NotifyUpdated();
+        }
+    }
+
+    private void ToggleOpenFromLangBar()
+    {
+        bool next = !_isOpen;
+        if (!next && _focusedContext is not null && _composition is not null)
+        {
+            IpcResponse? res = _pipe?.Send(new IpcRequest(0, IpcRequestKind.EndSession, SessionId: _sessionId, Flag: true));
+            if (res is not null)
+                RunEditSession(_focusedContext, ec => ApplyUpdate(ec, _focusedContext, res));
+        }
+        _isOpen = next;
+        _pipe?.Send(new IpcRequest(0, IpcRequestKind.SetOpen, SessionId: _sessionId, Flag: next));
+        WriteOpenCloseCompartment(next);
+        _langBarIndicator?.NotifyUpdated();
     }
 
     private void WriteOpenCloseCompartment(bool isOpen)

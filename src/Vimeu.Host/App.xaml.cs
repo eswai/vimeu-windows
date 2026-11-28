@@ -1,5 +1,8 @@
 using System.Drawing;
+using System.Drawing.Text;
+using System.Runtime.InteropServices;
 using System.Windows;
+using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
 namespace Vimeu.Host;
@@ -13,6 +16,8 @@ public partial class App : System.Windows.Application
     private AdjustmentWindow? _adjustmentWindow;
     private WinForms.NotifyIcon? _trayIcon;
     private WinForms.ToolStripMenuItem? _liveConversionMenuItem;
+    private Icon? _iconJapanese;
+    private Icon? _iconDirect;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -31,10 +36,14 @@ public partial class App : System.Windows.Application
         _pipeServer.Start();
 
         SetupTrayIcon();
+        _sessionHost.OpenStateChanged += OnOpenStateChanged;
     }
 
     private void SetupTrayIcon()
     {
+        _iconJapanese = CreateModeTrayIcon("あ");
+        _iconDirect = CreateModeTrayIcon("A");
+
         _liveConversionMenuItem = new WinForms.ToolStripMenuItem("ライブ変換")
         {
             Checked = _engine?.Settings.LiveConversion ?? true,
@@ -61,8 +70,8 @@ public partial class App : System.Windows.Application
 
         _trayIcon = new WinForms.NotifyIcon
         {
-            Text = "Vimeu IME",
-            Icon = SystemIcons.Application,
+            Text = "Vimeu IME (あ - 日本語入力)",
+            Icon = _iconJapanese,
             ContextMenuStrip = menu,
             Visible = true,
         };
@@ -80,6 +89,61 @@ public partial class App : System.Windows.Application
             };
         }
     }
+
+    private void OnOpenStateChanged(bool isOpen)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_trayIcon is null) return;
+            _trayIcon.Icon = isOpen ? _iconJapanese : _iconDirect;
+            _trayIcon.Text = isOpen ? "Vimeu IME (あ - 日本語入力)" : "Vimeu IME (A - 直接入力)";
+        });
+    }
+
+    private static Icon CreateModeTrayIcon(string glyph)
+    {
+        bool lightTaskbar = IsLightTaskbar();
+        using var bmp = new Bitmap(32, 32);
+        using (Graphics g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.Transparent);
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            using var font = new Font("Yu Gothic UI", 20, System.Drawing.FontStyle.Bold, GraphicsUnit.Pixel);
+            using var brush = new SolidBrush(lightTaskbar ? Color.FromArgb(26, 26, 26) : Color.White);
+            using var sf = new StringFormat
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center,
+            };
+            g.DrawString(glyph, font, brush, new RectangleF(0, 0, 32, 32), sf);
+        }
+        nint hIcon = bmp.GetHicon();
+        try
+        {
+            using Icon temp = Icon.FromHandle(hIcon);
+            return (Icon)temp.Clone();
+        }
+        finally
+        {
+            DestroyIcon(hIcon);
+        }
+    }
+
+    private static bool IsLightTaskbar()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("SystemUsesLightTheme") is int v && v != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(nint hIcon);
 
     private void OpenAdjustmentWindowFromBackground(string? reading)
     {
@@ -106,6 +170,8 @@ public partial class App : System.Windows.Application
         }
         _trayIcon?.Dispose();
         _trayIcon = null;
+        _iconJapanese?.Dispose();
+        _iconDirect?.Dispose();
         _pipeServer?.Dispose();
         _sessionHost?.Dispose();
         _engine?.Dispose();

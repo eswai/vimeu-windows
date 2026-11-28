@@ -37,4 +37,8 @@ public static class VimeuGuids
     public static readonly Guid IidIClassFactory = new("00000001-0000-0000-C000-000000000046");
     public static readonly Guid IidITfThreadMgrEventSink = new("AA80E80E-2021-11D2-93E0-0060B067B86E");
     public static readonly Guid IidITfCompartmentEventSink = new("743ABD5F-F26D-48DF-8CC5-238492419B64");
+    public static readonly Guid IidITfLangBarItemSink = new("57DBE1A0-DE25-11D2-AFDD-00105A2799B5");
+
+    // Language Bar (Taskbar あ / A indicator)
+    public static readonly Guid GuidLbiInputMode = new("2C77A81E-41CC-4178-A3A7-5F8A987568E6");
 }

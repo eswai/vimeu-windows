@@ -41,6 +41,8 @@ public sealed class SessionHost : IDisposable
     private readonly ConcurrentDictionary<ulong, ClientEntry> _sessions = new();
     private readonly int _hostPid = Environment.ProcessId;
 
+    public event Action<bool>? OpenStateChanged;
+
     public SessionHost(HostEngine engine, Action<string?> openAdjustmentWindow)
     {
         _engine = engine;
@@ -118,6 +120,7 @@ public sealed class SessionHost : IDisposable
 
                 case IpcRequestKind.SetOpen:
                     entry.Session.SetOpen(req.Flag);
+                    OpenStateChanged?.Invoke(req.Flag);
                     return new IpcResponse(req.RequestId, IpcResponseKind.Ack, req.SessionId, entry.Session.Generation, HostProcessId: _hostPid);
 
                 default:
@@ -133,6 +136,9 @@ public sealed class SessionHost : IDisposable
 
         if (action.OpenAdjustmentReading is not null)
             _openAdjustmentWindow(action.OpenAdjustmentReading.Length > 0 ? action.OpenAdjustmentReading : null);
+
+        if (action.OpenStateChanged is bool openState)
+            OpenStateChanged?.Invoke(openState);
 
         if (action.ScheduleConversion is AsyncConversionRequest convReq)
             ScheduleConversionLocked(sessionId, entry, convReq);
