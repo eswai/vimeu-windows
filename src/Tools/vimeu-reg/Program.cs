@@ -13,6 +13,7 @@ usage: vimeu-reg <register|unregister> [options]
   register     Register Vimeu TSF COM DLL and Japanese IME profile (requires Administrator)
                  --dll64 <path>    Path to 64-bit VimeuTip.dll (required)
                  --dll32 <path>    Path to 32-bit VimeuTip32.dll (optional, for WOW64 apps)
+                 --icon  <path>    Path to vimeu.ico for taskbar IME profile icon (optional)
                  --host  <path>    Path to VimeuHost.exe to register in user Startup (optional)
 
   unregister   Unregister Vimeu TSF profile and COM CLSID (requires Administrator)
@@ -42,7 +43,11 @@ usage: vimeu-reg <register|unregister> [options]
                 case "register":
                     if (!flags.TryGetValue("dll64", out string? dll64) || !File.Exists(dll64))
                         throw new FileNotFoundException("Missing valid --dll64 path to VimeuTip.dll");
-                    Register(Path.GetFullPath(dll64), flags.GetValueOrDefault("dll32"), flags.GetValueOrDefault("host"));
+                    Register(
+                        Path.GetFullPath(dll64),
+                        flags.GetValueOrDefault("dll32"),
+                        flags.GetValueOrDefault("icon"),
+                        flags.GetValueOrDefault("host"));
                     Console.WriteLine("Vimeu TSF IME registered successfully.");
                     return 0;
 
@@ -63,7 +68,7 @@ usage: vimeu-reg <register|unregister> [options]
         }
     }
 
-    private static unsafe void Register(string dll64, string? dll32, string? hostExe)
+    private static unsafe void Register(string dll64, string? dll32, string? iconPath, string? hostExe)
     {
         string clsidBrace = $"{{{VimeuGuids.TextServiceClsidString}}}";
 
@@ -71,7 +76,19 @@ usage: vimeu-reg <register|unregister> [options]
         if (!string.IsNullOrWhiteSpace(dll32) && File.Exists(dll32))
             WriteClsidKey(RegistryView.Registry32, clsidBrace, Path.GetFullPath(dll32));
 
-        // Register TSF Profile
+        // Resolve profile icon (prefer explicit --icon, then vimeu.ico beside dll64, else dll64)
+        string resolvedIcon = dll64;
+        if (!string.IsNullOrWhiteSpace(iconPath) && File.Exists(iconPath))
+        {
+            resolvedIcon = Path.GetFullPath(iconPath);
+        }
+        else
+        {
+            string beside = Path.Combine(Path.GetDirectoryName(dll64) ?? "", "vimeu.ico");
+            if (File.Exists(beside)) resolvedIcon = beside;
+        }
+
+        // Register TSF Profile (unregister first so icon/description updates take effect cleanly)
         Guid clsidProfileMgr = new("33C53A50-F456-4884-B049-85FD643ECFED"); // CLSID_TF_InputProcessorProfiles
         Guid iidProfileMgr = new("71C6E74C-0F28-11D8-A82A-00065B84435C");
         int hr = CoCreateInstance(in clsidProfileMgr, 0, 1 /* CLSCTX_INPROC_SERVER */, in iidProfileMgr, out nint pProfMgr);
@@ -80,16 +97,17 @@ usage: vimeu-reg <register|unregister> [options]
         {
             var mgr = (ITfInputProcessorProfileMgr)new StrategyBasedComWrappers()
                 .GetOrCreateObjectForComInstance(pProfMgr, CreateObjectFlags.None);
+            _ = mgr.UnregisterProfile(in VimeuGuids.TextServiceClsid, VimeuGuids.JapaneseLangId, in VimeuGuids.ProfileGuid, 0);
             string desc = "Vimeu";
             fixed (char* pDesc = desc)
-            fixed (char* pIcon = dll64)
+            fixed (char* pIcon = resolvedIcon)
             {
                 hr = mgr.RegisterProfile(
                     in VimeuGuids.TextServiceClsid,
                     VimeuGuids.JapaneseLangId,
                     in VimeuGuids.ProfileGuid,
                     pDesc, (uint)desc.Length,
-                    pIcon, (uint)dll64.Length,
+                    pIcon, (uint)resolvedIcon.Length,
                     0, 0, 0, 1, 0);
                 if (hr < 0) Marshal.ThrowExceptionForHR(hr);
             }

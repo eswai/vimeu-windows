@@ -32,6 +32,9 @@ if ($LASTEXITCODE -ne 0) { throw "vimeu-reg publish failed" }
 if (Test-Path "$repoRoot\dict\vimeu.dic") {
     Copy-Item "$repoRoot\dict\vimeu.dic" "$distDir\vimeu.dic" -Force
 }
+if (Test-Path "$repoRoot\Resources\vimeu.ico") {
+    Copy-Item "$repoRoot\Resources\vimeu.ico" "$distDir\vimeu.ico" -Force
+}
 Copy-Item "$repoRoot\LICENSE" "$distDir\LICENSE" -Force
 Copy-Item "$repoRoot\THIRD_PARTY_NOTICES.md" "$distDir\THIRD_PARTY_NOTICES.md" -Force
 

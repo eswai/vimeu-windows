@@ -6,6 +6,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>VimeuHost</AssemblyName>
     <RootNamespace>Vimeu.Host</RootNamespace>
+    <ApplicationIcon>..\..\Resources\vimeu.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Vimeu.Dict\Vimeu.Dict.csproj" />

@@ -2,6 +2,8 @@
 bin/
 obj/
 dist/
+installer/
+payload.zip
 .vs/
 *.user
 *.suo

@@ -48,14 +48,18 @@ Copy-Item "$DistDir\*" $InstallDir -Recurse -Force
 Write-Host "==> Granting ALL APPLICATION PACKAGES (AppContainer) Read & Execute permissions..."
 & icacls $InstallDir /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q | Out-Null
 
-$regExe = Join-Path $InstallDir "vimeu-reg.exe"
-$dll64  = Join-Path $InstallDir "VimeuTip64.dll"
-$dll32  = Join-Path $InstallDir "VimeuTip32.dll"
+$regExe  = Join-Path $InstallDir "vimeu-reg.exe"
+$dll64   = Join-Path $InstallDir "VimeuTip64.dll"
+$dll32   = Join-Path $InstallDir "VimeuTip32.dll"
+$iconIco = Join-Path $InstallDir "vimeu.ico"
 $hostExe = Join-Path $InstallDir "VimeuHost.exe"
 
 $regArgs = @("register", "--dll64", $dll64, "--host", $hostExe)
 if (Test-Path $dll32) {
     $regArgs += @("--dll32", $dll32)
+}
+if (Test-Path $iconIco) {
+    $regArgs += @("--icon", $iconIco)
 }
 
 Write-Host "==> Registering TSF IME profile..."
