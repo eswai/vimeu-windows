@@ -97,7 +97,7 @@ public enum ImeStateKind
 /// Mirrors macOS VimeuInputController with Windows IME ON/OFF and confirmed keybindings:
 /// - Direct / Composing: Shift+Space inserts U+3000
 /// - Converting: Shift+Space selects previous candidate
-/// - Ctrl+J / F6: Hiragana, Ctrl+K / F7: Katakana, Ctrl+;: Adjustment Window, Ctrl+M: Commit
+/// - Ctrl+J / Ctrl+U / F6: Hiragana, Ctrl+K / Ctrl+I / F7: Katakana, Ctrl+;: Adjustment Window, Ctrl+M: Commit
 /// </summary>
 public sealed class ImeSession
 {
@@ -183,7 +183,7 @@ public sealed class ImeSession
         if (ctrlOnly)
         {
             if (key.VirtualKey == 'M') return State != ImeStateKind.Direct;
-            if (key.VirtualKey is 'J' or 'K') return State != ImeStateKind.Direct;
+            if (key.VirtualKey is 'J' or 'K' or 'U' or 'I') return State != ImeStateKind.Direct;
             if (key.VirtualKey == VirtualKeys.Back && (key.Modifiers & KeyModifiers.Shift) == 0 && State == ImeStateKind.Direct)
                 return _commitUndo.Current is not null;
             return false;
@@ -303,9 +303,11 @@ public sealed class ImeSession
                     return EndSession(commit: true) with { Handled = true };
 
                 case 'J':
+                case 'U':
                     return HandleKanaConversion(toKatakana: false);
 
                 case 'K':
+                case 'I':
                     return HandleKanaConversion(toKatakana: true);
 
                 case VirtualKeys.Back when (key.Modifiers & KeyModifiers.Shift) == 0 && State == ImeStateKind.Direct:

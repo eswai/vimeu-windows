@@ -230,8 +230,8 @@ macOS 版の操作体系を守りつつ、Windows 日本語キーボード（JIS
 | Direct（確定直後） | `Backspace`（設定 ON 時）/ `Ctrl + Backspace` | 直前の確定を取り消して再変換（Converting へ） | 原典共通（`CommitUndo`） |
 | Composing | ローマ字 / 数字 / `,` `.` `/` `-` | 読みバッファへ入力（ライブ変換時はインライン変換） | 原典共通 |
 | Composing | `Space` / `変換` | 変換開始（Converting・候補パネル表示へ） | `変換` キーも `Space` と等価に扱う |
-| Composing | `Ctrl + J` / `F6` | ひらがな候補へ強制変換 | 原典 `Ctrl+J` + Windows 標準 `F6` |
-| Composing | `Ctrl + K` / `F7` | 全角カタカナ候補へ強制変換 | 原典 `Ctrl+K` + Windows 標準 `F7` |
+| Composing | `Ctrl + J` / `Ctrl + U` / `F6` | ひらがな候補へ強制変換 | 原典 `Ctrl+J` + Windows 標準 `Ctrl+U` / `F6` |
+| Composing | `Ctrl + K` / `Ctrl + I` / `F7` | 全角カタカナ候補へ強制変換 | 原典 `Ctrl+K` + Windows 標準 `Ctrl+I` / `F7` |
 | Composing | `Enter` / `Ctrl + M` | 表示どおり確定 | 原典共通 |
 | Composing | `Esc` | 入力を全取消（Direct へ） | 原典共通 |
 | Converting | `Space` / `変換` / `↓` | 次の候補（10 件単位ページング） | 原典共通 |

@@ -114,6 +114,46 @@ public sealed class InputSessionTests
     }
 
     [Fact]
+    public void CtrlUAndCtrlIKanaConversion()
+    {
+        var settings = new VimeuSettings { LiveConversion = false };
+        var session = new ImeSession(
+            convertNow: (_, _, _) => [new Candidate("漢字", 100, 100, 0, 0, [], [], [])],
+            getBoundaryRules: () => null,
+            getSettings: () => settings);
+
+        // Direct state: Ctrl+U / Ctrl+I pass through
+        var ctrlU = new ImeKeyEvent('U', 'u', KeyModifiers.Control);
+        var ctrlI = new ImeKeyEvent('I', 'i', KeyModifiers.Control);
+        Assert.False(session.WillHandleKey(ctrlU));
+        Assert.False(session.WillHandleKey(ctrlI));
+        Assert.False(session.HandleKeyDown(ctrlU).Handled);
+        Assert.False(session.HandleKeyDown(ctrlI).Handled);
+
+        foreach (char c in "kanji")
+            session.HandleKeyDown(new ImeKeyEvent(char.ToUpperInvariant(c), c, KeyModifiers.None));
+
+        // Composing state: Ctrl+I converts to Katakana
+        Assert.True(session.WillHandleKey(ctrlI));
+        SessionAction kata = session.HandleKeyDown(ctrlI);
+        Assert.True(kata.Handled);
+        Assert.Equal("カンジ", kata.ComposingText);
+        Assert.Equal(ImeStateKind.Converting, session.State);
+
+        // Converting state: Ctrl+U converts to Hiragana
+        Assert.True(session.WillHandleKey(ctrlU));
+        SessionAction hira = session.HandleKeyDown(ctrlU);
+        Assert.True(hira.Handled);
+        Assert.Equal("かんじ", hira.ComposingText);
+        Assert.Equal(ImeStateKind.Converting, session.State);
+
+        // Converting state: Ctrl+I switches back to Katakana
+        SessionAction kataAgain = session.HandleKeyDown(ctrlI);
+        Assert.True(kataAgain.Handled);
+        Assert.Equal("カンジ", kataAgain.ComposingText);
+    }
+
+    [Fact]
     public void PartialCommitRespectsStabilityAndBoundaryRules()
     {
         // POS: 0=BOS/EOS, 1=名詞, 2=助詞
