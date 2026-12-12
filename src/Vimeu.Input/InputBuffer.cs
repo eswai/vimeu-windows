@@ -133,4 +133,11 @@ public sealed class InputBuffer
         Reading += Converter.Drain();
         return Reading;
     }
+
+    /// <summary>
+    /// Returns the current kana reading without mutating the buffer.
+    /// A trailing lone "n" is treated as "ん"; other incomplete romaji prefixes are omitted.
+    /// </summary>
+    public string PeekKanaReading() =>
+        Converter.Pending == "n" ? Reading + "ん" : Reading;
 }

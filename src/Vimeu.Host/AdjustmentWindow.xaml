@@ -78,13 +78,71 @@
 
             <WrapPanel Grid.Row="0" Margin="0,0,0,8" VerticalAlignment="Center">
                 <TextBlock Text="語を追加:" VerticalAlignment="Center" Margin="0,0,6,0" FontWeight="SemiBold" />
-                <TextBox x:Name="AddWordReadingBox" Width="120" Margin="0,0,6,0" ToolTip="読み（ひらがな）" />
-                <TextBox x:Name="AddWordSurfaceBox" Width="140" Margin="0,0,6,0" ToolTip="表記（名詞）" />
-                <TextBox x:Name="AddWordCostBox" Width="70" Text="1000" Margin="0,0,6,0" ToolTip="コスト (0-32767)" />
+                <Grid Width="135" Margin="0,0,6,0">
+                    <TextBox x:Name="AddWordReadingBox" ToolTip="読み（ひらがな）" />
+                    <TextBlock Text="読み（ひらがな）"
+                               IsHitTestVisible="False"
+                               VerticalAlignment="Center"
+                               Margin="8,0,6,0"
+                               Opacity="0.5"
+                               TextTrimming="CharacterEllipsis">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Text, ElementName=AddWordReadingBox}" Value="">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+                <Grid Width="150" Margin="0,0,6,0">
+                    <TextBox x:Name="AddWordSurfaceBox" ToolTip="表記（変換後の文字・名詞）" />
+                    <TextBlock Text="表記（変換後）"
+                               IsHitTestVisible="False"
+                               VerticalAlignment="Center"
+                               Margin="8,0,6,0"
+                               Opacity="0.5"
+                               TextTrimming="CharacterEllipsis">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Text, ElementName=AddWordSurfaceBox}" Value="">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+                <Grid Width="70" Margin="0,0,6,0">
+                    <TextBox x:Name="AddWordCostBox" Text="1000" ToolTip="コスト (0-32767)" />
+                    <TextBlock Text="コスト"
+                               IsHitTestVisible="False"
+                               VerticalAlignment="Center"
+                               Margin="8,0,6,0"
+                               Opacity="0.5"
+                               TextTrimming="CharacterEllipsis">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Text, ElementName=AddWordCostBox}" Value="">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
                 <Button Content="追加" Padding="12,3" Click="OnAddWordClick" />
             </WrapPanel>
 
             <ListView x:Name="WordsList" Grid.Row="1"
+                      HorizontalContentAlignment="Stretch"
                       ScrollViewer.CanContentScroll="True"
                       VirtualizingPanel.IsVirtualizing="True"
                       VirtualizingPanel.VirtualizationMode="Recycling">
@@ -94,9 +152,9 @@
                                 Background="{Binding HighlightBackground}" Padding="6,3" Margin="0,1">
                             <Grid>
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="180" />
                                     <ColumnDefinition Width="170" />
-                                    <ColumnDefinition Width="110" />
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="160" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
@@ -107,11 +165,28 @@
                                 </StackPanel>
                                 <TextBlock Grid.Column="1" Text="{Binding PosSummary}" FontSize="11" Opacity="0.75"
                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="4,0" />
-                                <TextBlock Grid.Column="2" Text="{Binding CostDisplay}" FontFamily="Consolas"
-                                           VerticalAlignment="Center" Margin="4,0" />
-                                <StackPanel Grid.Column="3" Orientation="Horizontal" HorizontalAlignment="Right">
-                                    <Button Content="強める" Padding="6,2" Margin="2,0" Tag="{Binding}" Click="OnBoostWordClick" />
-                                    <Button Content="弱める" Padding="6,2" Margin="2,0" Tag="{Binding}" Click="OnWeakenWordClick" />
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0">
+                                    <TextBox Width="70"
+                                             FontFamily="Consolas"
+                                             VerticalContentAlignment="Center"
+                                             Padding="4,2"
+                                             InputMethod.IsInputMethodEnabled="False"
+                                             Text="{Binding CostText, Mode=OneWay}"
+                                             Tag="{Binding}"
+                                             ToolTip="コスト (0-32767) — Enter またはフォーカスを外して確定"
+                                             GotKeyboardFocus="OnWordCostGotFocus"
+                                             PreviewMouseLeftButtonDown="OnWordCostMouseDown"
+                                             KeyDown="OnWordCostKeyDown"
+                                             LostFocus="OnWordCostLostFocus" />
+                                    <TextBlock Text="{Binding BaseCostDisplay}"
+                                               Visibility="{Binding BaseCostVisibility}"
+                                               FontFamily="Consolas"
+                                               FontSize="11"
+                                               Opacity="0.65"
+                                               VerticalAlignment="Center"
+                                               Margin="6,0,0,0" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="3" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                     <Button Content="{Binding DeleteToggleLabel}" Padding="6,2" Margin="2,0" Tag="{Binding}" Click="OnToggleDeleteWordClick" />
                                     <Button Content="リセット" Padding="6,2" Margin="2,0" Tag="{Binding}" Click="OnResetWordClick"
                                             IsEnabled="{Binding CanReset}" />

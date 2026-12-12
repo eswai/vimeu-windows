@@ -260,4 +260,51 @@ public sealed class InputSessionTests
         Assert.Null(onAgain.OpenStateChanged);
         Assert.True(session.IsOpen);
     }
+
+    [Fact]
+    public void LastInputReadingIsRecordedAsKanaAcrossAllInputPaths()
+    {
+        var settings = new VimeuSettings { LiveConversion = false };
+        string? lastRecorded = null;
+        var session = new ImeSession(
+            convertNow: (_, _, _) => [new Candidate("漢字", 100, 100, 0, 0, [], [], [])],
+            getBoundaryRules: () => null,
+            getSettings: () => settings,
+            onRecordLastReading: r => lastRecorded = r);
+
+        // 1. Unconverted commit (Enter while Composing with LiveConversion OFF) records kana
+        foreach (char c in "ohayou")
+            session.HandleKeyDown(new ImeKeyEvent(char.ToUpperInvariant(c), c, KeyModifiers.None));
+        SessionAction enter = session.HandleKeyDown(new ImeKeyEvent(VirtualKeys.Return, '\r', KeyModifiers.None));
+        Assert.Equal("おはよう", enter.CommitText);
+        Assert.Equal("おはよう", lastRecorded);
+
+        // 2. Ctrl+; while Composing with trailing 'n' passes flushed kana reading
+        foreach (char c in "kan")
+            session.HandleKeyDown(new ImeKeyEvent(char.ToUpperInvariant(c), c, KeyModifiers.None));
+        SessionAction adj = session.HandleKeyDown(new ImeKeyEvent(VirtualKeys.Oem1, ';', KeyModifiers.Control));
+        Assert.True(adj.Handled);
+        Assert.Equal("かん", adj.OpenAdjustmentReading);
+        Assert.Equal("かん", lastRecorded);
+
+        // 3. Escape cancels composition, but last kana reading remains recorded
+        session.HandleKeyDown(new ImeKeyEvent(VirtualKeys.Escape, null, KeyModifiers.None));
+        Assert.Equal(ImeStateKind.Direct, session.State);
+        Assert.Equal("かん", lastRecorded);
+
+        // 4. Katakana conversion (F7) + commit still records hiragana reading
+        foreach (char c in "kanji")
+            session.HandleKeyDown(new ImeKeyEvent(char.ToUpperInvariant(c), c, KeyModifiers.None));
+        session.HandleKeyDown(new ImeKeyEvent(VirtualKeys.F7, null, KeyModifiers.None));
+        SessionAction kataCommit = session.HandleKeyDown(new ImeKeyEvent(VirtualKeys.Return, '\r', KeyModifiers.None));
+        Assert.Equal("カンジ", kataCommit.CommitText);
+        Assert.Equal("かんじ", lastRecorded);
+
+        // 5. Focus lost while Composing keeps last kana reading
+        foreach (char c in "nihongo")
+            session.HandleKeyDown(new ImeKeyEvent(char.ToUpperInvariant(c), c, KeyModifiers.None));
+        session.OnFocusLostOrExternalTerminate();
+        Assert.Equal(ImeStateKind.Direct, session.State);
+        Assert.Equal("にほんご", lastRecorded);
+    }
 }

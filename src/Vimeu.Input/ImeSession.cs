@@ -142,8 +142,16 @@ public sealed class ImeSession
         !_buffer.IsEmpty ? ImeStateKind.Composing :
         ImeStateKind.Direct;
 
-    public string? ActiveReading =>
-        _converting?.Reading ?? (_buffer.IsEmpty ? null : _buffer.Reading);
+    public string? ActiveReading
+    {
+        get
+        {
+            if (_converting is not null) return _converting.Reading;
+            if (_buffer.IsEmpty) return null;
+            string kana = _buffer.PeekKanaReading();
+            return kana.Length > 0 ? kana : null;
+        }
+    }
 
     public ImeSession(
         Func<string, int, int?, List<Candidate>> convertNow,
@@ -509,6 +517,7 @@ public sealed class ImeSession
     {
         string reading = _buffer.FlushForConversion();
         if (reading.Length == 0) return SessionAction.PassThrough;
+        RecordLastReading(reading);
         int? context = _previousRightId;
         TeardownComposing();
 
@@ -548,6 +557,7 @@ public sealed class ImeSession
         }
 
         if (reading.Length == 0) return SessionAction.PassThrough;
+        RecordLastReading(reading);
         TeardownComposing();
 
         string[] candidates = [reading, HiraganaToKatakana(reading)];
@@ -627,8 +637,7 @@ public sealed class ImeSession
             _liveState = settings.LiveConversion && best is not null
                 ? new LiveState(prefix.RemainingReading, prefix.RemainingText)
                 : null;
-            if (best is not null && settings.PartialCommit.Converts(settings.LiveConversion))
-                _onRecordLastReading?.Invoke(reading);
+            RecordLastReading(reading);
 
             AsyncConversionRequest? nextReq = BuildAsyncRequest(settings);
             return new SessionAction
@@ -702,6 +711,7 @@ public sealed class ImeSession
 
     public void OnFocusLostOrExternalTerminate()
     {
+        RecordLastReading(ActiveReading);
         _commitUndo.Clear();
         _armedReconvert = null;
         _converting = null;
@@ -710,9 +720,16 @@ public sealed class ImeSession
 
     // ── Helpers ─────────────────────────────────────────────────────────────
 
+    private void RecordLastReading(string? reading)
+    {
+        if (!string.IsNullOrEmpty(reading))
+            _onRecordLastReading?.Invoke(reading);
+    }
+
     private SessionAction BuildComposingUpdate()
     {
         _generation++;
+        RecordLastReading(_buffer.PeekKanaReading());
         VimeuSettings settings = _getSettings();
         if (!settings.PartialCommit.ObservesStability)
             _stability.Reset();
@@ -758,11 +775,11 @@ public sealed class ImeSession
         string reading = _buffer.FlushForConversion();
         int? context = _previousRightId;
         string output = reading;
+        RecordLastReading(reading);
         if (settings.LiveConversion &&
             _liveState is not null &&
             reading.StartsWith(_liveState.Reading, StringComparison.Ordinal))
         {
-            _onRecordLastReading?.Invoke(reading);
             output = _liveState.BestText + reading[_liveState.Reading.Length..];
         }
         TeardownComposing();
@@ -778,7 +795,7 @@ public sealed class ImeSession
     private SessionAction CommitConverting(ConvertingState conv)
     {
         string text = conv.Candidates[conv.Selected];
-        _onRecordLastReading?.Invoke(conv.Reading);
+        RecordLastReading(conv.Reading);
         _converting = null;
         TeardownComposing();
         _commitUndo.Record(text, conv.Reading, conv.PreviousRightId);

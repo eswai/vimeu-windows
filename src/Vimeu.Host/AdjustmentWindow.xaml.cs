@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using Vimeu.Engine;
@@ -10,6 +11,8 @@ using Vimeu.UserDict;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
 using Color = System.Windows.Media.Color;
+using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+using TextBox = System.Windows.Controls.TextBox;
 
 namespace Vimeu.Host;
 
@@ -18,6 +21,7 @@ public partial class AdjustmentWindow : Window
     private readonly HostEngine _engine;
     private readonly bool _hideOnClose;
     private bool _allowClose;
+    private bool _isRefreshing;
     private List<Candidate> _candidates = [];
     private List<WordRowVm> _wordRows = [];
     private int _lastClickedCandidateIndex = -1;
@@ -28,6 +32,7 @@ public partial class AdjustmentWindow : Window
         _engine = engine;
         _hideOnClose = hideOnClose;
         InitializeComponent();
+        Loaded += (_, _) => RefreshAll();
         LoadSettingsIntoUi(_engine.Settings);
         RefreshAll();
     }
@@ -49,9 +54,14 @@ public partial class AdjustmentWindow : Window
     {
         string seed = !string.IsNullOrEmpty(reading) ? reading : _engine.LastConversionReading;
         if (!string.IsNullOrEmpty(seed) && ReadingBox.Text != seed)
+        {
             ReadingBox.Text = seed;
+            ReadingBox.CaretIndex = ReadingBox.Text.Length;
+        }
         else
+        {
             RefreshAll();
+        }
 
         LoadSettingsIntoUi(_engine.Settings);
         Show();
@@ -91,48 +101,57 @@ public partial class AdjustmentWindow : Window
     {
         if (!IsLoaded) return;
 
-        DictionaryEditor? editor = _engine.Editor;
-        string? err = _engine.LoadError ?? editor?.LastError;
-        if (!string.IsNullOrEmpty(err))
+        bool wasRefreshing = _isRefreshing;
+        _isRefreshing = true;
+        try
         {
-            ErrorBanner.Text = err;
-            ErrorBanner.Visibility = Visibility.Visible;
+            DictionaryEditor? editor = _engine.Editor;
+            string? err = _engine.LoadError ?? editor?.LastError;
+            if (!string.IsNullOrEmpty(err))
+            {
+                ErrorBanner.Text = err;
+                ErrorBanner.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ErrorBanner.Visibility = Visibility.Collapsed;
+            }
+
+            string reading = ReadingBox.Text.Trim();
+            _candidates = editor is not null && reading.Length > 0
+                ? new Converter(editor.Dictionary).Convert(reading, limit: NBest.MaxExpansions)
+                : [];
+
+            int maxCost = 1;
+            foreach (Candidate c in _candidates)
+            {
+                int barSum = Math.Max(0, c.WordCost) + Math.Max(0, c.ConnectionCost);
+                if (barSum > maxCost) maxCost = barSum;
+            }
+
+            var candVms = new List<CandidateRowVm>(_candidates.Count);
+            for (int i = 0; i < _candidates.Count; i++)
+            {
+                Candidate c = _candidates[i];
+                double wWidth = Math.Clamp((double)Math.Max(0, c.WordCost) / maxCost * 250.0, 0, 250);
+                double cWidth = Math.Clamp((double)Math.Max(0, c.ConnectionCost) / maxCost * 250.0, 0, 250);
+                string segText = string.Join(" | ", c.Segments.Select(static s => s.Surface));
+                string summary = $"{c.Cost} ({c.WordCost}+{c.ConnectionCost}{(c.CollocationCost != 0 ? c.CollocationCost.ToString(CultureInfo.InvariantCulture) : "")})";
+                string tooltip = c.CollocationCost != 0
+                    ? $"合計 {c.Cost} = 単語 {c.WordCost} + 接続 {c.ConnectionCost} + 共起 {c.CollocationCost}"
+                    : $"合計 {c.Cost} = 単語 {c.WordCost} + 接続 {c.ConnectionCost}";
+                candVms.Add(new CandidateRowVm($"{i + 1}.", segText, wWidth, cWidth, summary, tooltip));
+            }
+            CandidatesList.ItemsSource = candVms;
+            if (candVms.Count > 0 && CandidatesList.SelectedIndex < 0)
+                CandidatesList.SelectedIndex = 0;
+
+            RefreshSubPanes();
         }
-        else
+        finally
         {
-            ErrorBanner.Visibility = Visibility.Collapsed;
+            _isRefreshing = wasRefreshing;
         }
-
-        string reading = ReadingBox.Text.Trim();
-        _candidates = editor is not null && reading.Length > 0
-            ? new Converter(editor.Dictionary).Convert(reading, limit: NBest.MaxExpansions)
-            : [];
-
-        int maxCost = 1;
-        foreach (Candidate c in _candidates)
-        {
-            int barSum = Math.Max(0, c.WordCost) + Math.Max(0, c.ConnectionCost);
-            if (barSum > maxCost) maxCost = barSum;
-        }
-
-        var candVms = new List<CandidateRowVm>(_candidates.Count);
-        for (int i = 0; i < _candidates.Count; i++)
-        {
-            Candidate c = _candidates[i];
-            double wWidth = Math.Clamp((double)Math.Max(0, c.WordCost) / maxCost * 250.0, 0, 250);
-            double cWidth = Math.Clamp((double)Math.Max(0, c.ConnectionCost) / maxCost * 250.0, 0, 250);
-            string segText = string.Join(" | ", c.Segments.Select(static s => s.Surface));
-            string summary = $"{c.Cost} ({c.WordCost}+{c.ConnectionCost}{(c.CollocationCost != 0 ? c.CollocationCost.ToString(CultureInfo.InvariantCulture) : "")})";
-            string tooltip = c.CollocationCost != 0
-                ? $"合計 {c.Cost} = 単語 {c.WordCost} + 接続 {c.ConnectionCost} + 共起 {c.CollocationCost}"
-                : $"合計 {c.Cost} = 単語 {c.WordCost} + 接続 {c.ConnectionCost}";
-            candVms.Add(new CandidateRowVm($"{i + 1}.", segText, wWidth, cWidth, summary, tooltip));
-        }
-        CandidatesList.ItemsSource = candVms;
-        if (candVms.Count > 0 && CandidatesList.SelectedIndex < 0)
-            CandidatesList.SelectedIndex = 0;
-
-        RefreshSubPanes();
     }
 
     private void RefreshSubPanes()
@@ -140,86 +159,97 @@ public partial class AdjustmentWindow : Window
         DictionaryEditor? editor = _engine.Editor;
         if (editor is null) return;
 
-        string reading = ReadingBox.Text.Trim();
-        Candidate? selected = CandidatesList.SelectedIndex >= 0 && CandidatesList.SelectedIndex < _candidates.Count
-            ? _candidates[CandidatesList.SelectedIndex]
-            : null;
-
-        // 1. Words pane
-        var highlightedKeys = new HashSet<WordKey>();
-        if (selected is not null)
+        bool wasRefreshing = _isRefreshing;
+        _isRefreshing = true;
+        try
         {
-            foreach (Segment seg in selected.Segments)
-                highlightedKeys.Add(new WordKey(seg.Reading, seg.Surface));
+            string reading = ReadingBox.Text.Trim();
+            Candidate? selected = CandidatesList.SelectedIndex >= 0 && CandidatesList.SelectedIndex < _candidates.Count
+                ? _candidates[CandidatesList.SelectedIndex]
+                : null;
+
+            // 1. Words pane
+            var highlightedKeys = new HashSet<WordKey>();
+            if (selected is not null)
+            {
+                foreach (Segment seg in selected.Segments)
+                    highlightedKeys.Add(new WordKey(seg.Reading, seg.Surface));
+            }
+
+            List<WordKnob> knobs = editor.WordKnobs(_candidates, reading);
+            var surfaceCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (WordKnob k in knobs)
+                surfaceCounts[k.Surface] = surfaceCounts.GetValueOrDefault(k.Surface) + 1;
+
+            var accentBg = new SolidColorBrush(Color.FromArgb(30, 0, 120, 215));
+            _wordRows = knobs.Select(k =>
+            {
+                bool hi = highlightedKeys.Contains(new WordKey(k.Reading, k.Surface));
+                bool hasDifferentBase = k.BaseCost is int bc && bc != k.Cost;
+                return new WordRowVm(
+                    k,
+                    DisplaySurface: k.Surface,
+                    DisambiguatingReading: k.Reading,
+                    ReadingVisibility: surfaceCounts[k.Surface] > 1 ? Visibility.Visible : Visibility.Collapsed,
+                    PosSummary: k.PosNames.Count > 0 ? string.Join(" / ", k.PosNames.Distinct().Take(2)) : "ユーザー追加（名詞,サ変接続）",
+                    CostText: k.Cost.ToString(CultureInfo.InvariantCulture),
+                    BaseCostDisplay: hasDifferentBase ? $"(元:{k.BaseCost})" : "",
+                    BaseCostVisibility: hasDifferentBase ? Visibility.Visible : Visibility.Collapsed,
+                    StrikeThrough: k.Deleted ? TextDecorations.Strikethrough : null,
+                    DeleteToggleLabel: k.Deleted ? "復活" : "削除",
+                    CanReset: k.UserOverride || k.Deleted || k.BaseCost is null,
+                    HighlightBorderBrush: hi ? Brushes.DodgerBlue : Brushes.Transparent,
+                    HighlightBackground: hi ? accentBg : Brushes.Transparent);
+            }).ToList();
+            WordsList.ItemsSource = _wordRows;
+
+            // 2. Collocations pane
+            List<string> choices = selected is not null ? editor.CollocationChoices([selected]) : [];
+            CollocationLeftBox.ItemsSource = choices;
+            CollocationRightBox.ItemsSource = choices;
+            if (choices.Count >= 2)
+            {
+                if (CollocationLeftBox.SelectedIndex < 0) CollocationLeftBox.SelectedIndex = 0;
+                if (CollocationRightBox.SelectedIndex < 0) CollocationRightBox.SelectedIndex = 1;
+            }
+
+            var matchedKeys = new HashSet<CollocationKey>();
+            foreach (Candidate c in _candidates)
+            {
+                foreach (CollocationKey mk in c.Collocations)
+                    matchedKeys.Add(mk);
+            }
+
+            CollocationsList.ItemsSource = editor.Collocations.Select(e => new CollocationRowVm(
+                e,
+                e.Polarity.ToTitle(),
+                e.Polarity == CollocationPolarity.Positive ? $"{e.Left} → {e.Right}" : $"{e.Left} × {e.Right}",
+                e.Polarity == CollocationPolarity.Positive && matchedKeys.Contains(e.Key) ? "有効" : "")).ToList();
+
+            // 3. Connections pane
+            if (selected is not null)
+            {
+                List<ConnectionKnob> connKnobs = editor.ConnectionKnobs(selected);
+                ConnectionsList.ItemsSource = connKnobs.Select(ck => new ConnectionRowVm(
+                    ck,
+                    TransitionTitle: $"{ck.Left ?? "BOS"} → {ck.Right ?? "EOS"}",
+                    PosTransition: $"{ck.LeftPos} → {ck.RightPos}",
+                    CostDisplay: ck.BaseCost != ck.Cost ? $"{ck.Cost} (元:{ck.BaseCost})" : $"{ck.Cost}",
+                    DisableToggleLabel: ck.Disabled ? "復活" : "使わない",
+                    CanReset: ck.UserOverride || ck.Disabled)).ToList();
+            }
+            else
+            {
+                ConnectionsList.ItemsSource = null;
+            }
+
+            int editedConnCount = editor.ConnectionEdits.Count;
+            ConnectionFooter.Text = $"※ 接続コストの編集は同じ品詞の組を通るすべての文に効きます（編集済み: {editedConnCount} 件）。大域的な影響は vimeu-eval --user で確認できます。";
         }
-
-        List<WordKnob> knobs = editor.WordKnobs(_candidates, reading);
-        var surfaceCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (WordKnob k in knobs)
-            surfaceCounts[k.Surface] = surfaceCounts.GetValueOrDefault(k.Surface) + 1;
-
-        var accentBg = new SolidColorBrush(Color.FromArgb(30, 0, 120, 215));
-        _wordRows = knobs.Select(k =>
+        finally
         {
-            bool hi = highlightedKeys.Contains(new WordKey(k.Reading, k.Surface));
-            string costText = k.BaseCost is int bc && bc != k.Cost ? $"{k.Cost} (元:{bc})" : $"{k.Cost}";
-            return new WordRowVm(
-                k,
-                DisplaySurface: k.Surface,
-                DisambiguatingReading: k.Reading,
-                ReadingVisibility: surfaceCounts[k.Surface] > 1 ? Visibility.Visible : Visibility.Collapsed,
-                PosSummary: k.PosNames.Count > 0 ? string.Join(" / ", k.PosNames.Distinct().Take(2)) : "ユーザー追加（名詞,サ変接続）",
-                CostDisplay: costText,
-                StrikeThrough: k.Deleted ? TextDecorations.Strikethrough : null,
-                DeleteToggleLabel: k.Deleted ? "復活" : "削除",
-                CanReset: k.UserOverride || k.Deleted || k.BaseCost is null,
-                HighlightBorderBrush: hi ? Brushes.DodgerBlue : Brushes.Transparent,
-                HighlightBackground: hi ? accentBg : Brushes.Transparent);
-        }).ToList();
-        WordsList.ItemsSource = _wordRows;
-
-        // 2. Collocations pane
-        List<string> choices = selected is not null ? editor.CollocationChoices([selected]) : [];
-        CollocationLeftBox.ItemsSource = choices;
-        CollocationRightBox.ItemsSource = choices;
-        if (choices.Count >= 2)
-        {
-            if (CollocationLeftBox.SelectedIndex < 0) CollocationLeftBox.SelectedIndex = 0;
-            if (CollocationRightBox.SelectedIndex < 0) CollocationRightBox.SelectedIndex = 1;
+            _isRefreshing = wasRefreshing;
         }
-
-        var matchedKeys = new HashSet<CollocationKey>();
-        foreach (Candidate c in _candidates)
-        {
-            foreach (CollocationKey mk in c.Collocations)
-                matchedKeys.Add(mk);
-        }
-
-        CollocationsList.ItemsSource = editor.Collocations.Select(e => new CollocationRowVm(
-            e,
-            e.Polarity.ToTitle(),
-            e.Polarity == CollocationPolarity.Positive ? $"{e.Left} → {e.Right}" : $"{e.Left} × {e.Right}",
-            e.Polarity == CollocationPolarity.Positive && matchedKeys.Contains(e.Key) ? "有効" : "")).ToList();
-
-        // 3. Connections pane
-        if (selected is not null)
-        {
-            List<ConnectionKnob> connKnobs = editor.ConnectionKnobs(selected);
-            ConnectionsList.ItemsSource = connKnobs.Select(ck => new ConnectionRowVm(
-                ck,
-                TransitionTitle: $"{ck.Left ?? "BOS"} → {ck.Right ?? "EOS"}",
-                PosTransition: $"{ck.LeftPos} → {ck.RightPos}",
-                CostDisplay: ck.BaseCost != ck.Cost ? $"{ck.Cost} (元:{ck.BaseCost})" : $"{ck.Cost}",
-                DisableToggleLabel: ck.Disabled ? "復活" : "使わない",
-                CanReset: ck.UserOverride || ck.Disabled)).ToList();
-        }
-        else
-        {
-            ConnectionsList.ItemsSource = null;
-        }
-
-        int editedConnCount = editor.ConnectionEdits.Count;
-        ConnectionFooter.Text = $"※ 接続コストの編集は同じ品詞の組を通るすべての文に効きます（編集済み: {editedConnCount} 件）。大域的な影響は vimeu-eval --user で確認できます。";
     }
 
     private void OnCandidateSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -275,22 +305,73 @@ public partial class AdjustmentWindow : Window
         RefreshAll();
     }
 
-    private void OnBoostWordClick(object sender, RoutedEventArgs e)
+    private void OnWordCostGotFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: WordRowVm row } && _engine.Editor is DictionaryEditor ed)
+        if (sender is TextBox box)
+            box.SelectAll();
+    }
+
+    private void OnWordCostMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is TextBox { IsKeyboardFocusWithin: false } box)
         {
-            ed.BoostWord(row.Knob.Reading, row.Knob.Surface, steps: 1);
-            RefreshAll();
+            e.Handled = true;
+            box.Focus();
         }
     }
 
-    private void OnWeakenWordClick(object sender, RoutedEventArgs e)
+    private void OnWordCostKeyDown(object sender, KeyEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: WordRowVm row } && _engine.Editor is DictionaryEditor ed)
+        if (sender is not TextBox box || box.Tag is not WordRowVm row) return;
+
+        if (e.Key == Key.Enter)
         {
-            ed.BoostWord(row.Knob.Reading, row.Knob.Surface, steps: -1);
-            RefreshAll();
+            e.Handled = true;
+            CommitWordCost(box, row);
+            WordsList.Focus();
         }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            RevertWordCostBox(box);
+            box.SelectAll();
+        }
+    }
+
+    private void OnWordCostLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_isRefreshing) return;
+        if (sender is not TextBox box || box.Tag is not WordRowVm row) return;
+        CommitWordCost(box, row);
+    }
+
+    private void CommitWordCost(TextBox box, WordRowVm row)
+    {
+        if (_engine.Editor is not DictionaryEditor ed) return;
+
+        string raw = box.Text.Trim();
+        if (raw == row.CostText) return;
+
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+        {
+            RevertWordCostBox(box);
+            return;
+        }
+
+        int clamped = UserDictConstants.ClampCost(parsed);
+        if (clamped == row.Knob.Cost)
+        {
+            RevertWordCostBox(box);
+            return;
+        }
+
+        ed.SetWordCost(row.Knob.Reading, row.Knob.Surface, clamped);
+        RefreshAll();
+    }
+
+    private static void RevertWordCostBox(TextBox box)
+    {
+        BindingOperations.GetBindingExpression(box, TextBox.TextProperty)?.UpdateTarget();
     }
 
     private void OnToggleDeleteWordClick(object sender, RoutedEventArgs e)
@@ -449,7 +530,9 @@ public partial class AdjustmentWindow : Window
         string DisambiguatingReading,
         Visibility ReadingVisibility,
         string PosSummary,
-        string CostDisplay,
+        string CostText,
+        string BaseCostDisplay,
+        Visibility BaseCostVisibility,
         TextDecorationCollection? StrikeThrough,
         string DeleteToggleLabel,
         bool CanReset,
