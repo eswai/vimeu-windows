@@ -88,7 +88,7 @@ usage: vimeu-reg <register|unregister> [options]
             if (File.Exists(beside)) resolvedIcon = beside;
         }
 
-        // Register TSF Profile (unregister first so icon/description updates take effect cleanly)
+        // Register TSF Profile in-place (avoid UnregisterProfile during updates so active user selection is preserved)
         Guid clsidProfileMgr = new("33C53A50-F456-4884-B049-85FD643ECFED"); // CLSID_TF_InputProcessorProfiles
         Guid iidProfileMgr = new("71C6E74C-0F28-11D8-A82A-00065B84435C");
         int hr = CoCreateInstance(in clsidProfileMgr, 0, 1 /* CLSCTX_INPROC_SERVER */, in iidProfileMgr, out nint pProfMgr);
@@ -97,7 +97,6 @@ usage: vimeu-reg <register|unregister> [options]
         {
             var mgr = (ITfInputProcessorProfileMgr)new StrategyBasedComWrappers()
                 .GetOrCreateObjectForComInstance(pProfMgr, CreateObjectFlags.None);
-            _ = mgr.UnregisterProfile(in VimeuGuids.TextServiceClsid, VimeuGuids.JapaneseLangId, in VimeuGuids.ProfileGuid, 0);
             string desc = "Vimeu";
             fixed (char* pDesc = desc)
             fixed (char* pIcon = resolvedIcon)

@@ -7,6 +7,6 @@
     <RootNamespace>Vimeu.Reg</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\Vimeu.Tsf\Vimeu.Tsf.csproj" />
+    <Compile Include="..\..\Vimeu.Tsf\VimeuGuids.cs" Link="VimeuGuids.cs" />
   </ItemGroup>
 </Project>

@@ -33,7 +33,8 @@
             <DockPanel Margin="0,0,0,8">
                 <TextBlock Text="読み:" VerticalAlignment="Center" Margin="0,0,8,0" FontWeight="SemiBold" />
                 <TextBox x:Name="ReadingBox" FontSize="15" Padding="6,4"
-                         TextChanged="OnReadingTextChanged" />
+                         TextChanged="OnReadingTextChanged"
+                         KeyDown="OnReadingBoxKeyDown" />
             </DockPanel>
 
             <TextBlock x:Name="ErrorBanner" Foreground="IndianRed" Visibility="Collapsed" Margin="0,0,0,6" TextWrapping="Wrap" />

@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Vimeu.Engine;
 using Vimeu.Input;
 using Vimeu.UserDict;
@@ -18,10 +19,14 @@ namespace Vimeu.Host;
 
 public partial class AdjustmentWindow : Window
 {
+    private static readonly TimeSpan ReadingRefreshDebounceInterval = TimeSpan.FromMilliseconds(1000);
+
     private readonly HostEngine _engine;
     private readonly bool _hideOnClose;
+    private readonly DispatcherTimer _readingRefreshTimer;
     private bool _allowClose;
     private bool _isRefreshing;
+    private bool _suppressReadingDebounce;
     private long _appliedReadingVersion;
     private List<Candidate> _candidates = [];
     private List<WordRowVm> _wordRows = [];
@@ -32,6 +37,11 @@ public partial class AdjustmentWindow : Window
     {
         _engine = engine;
         _hideOnClose = hideOnClose;
+        _readingRefreshTimer = new DispatcherTimer
+        {
+            Interval = ReadingRefreshDebounceInterval,
+        };
+        _readingRefreshTimer.Tick += OnReadingRefreshTimerTick;
         InitializeComponent();
         Loaded += (_, _) => RefreshAll();
         LoadSettingsIntoUi(_engine.Settings);
@@ -59,8 +69,7 @@ public partial class AdjustmentWindow : Window
         string seed = !string.IsNullOrEmpty(reading) ? reading : lastReading;
         if (!string.IsNullOrEmpty(seed) && ReadingBox.Text != seed)
         {
-            ReadingBox.Text = seed;
-            ReadingBox.CaretIndex = ReadingBox.Text.Length;
+            SetReadingTextImmediate(seed);
         }
         else
         {
@@ -94,13 +103,29 @@ public partial class AdjustmentWindow : Window
 
         if (!string.IsNullOrEmpty(lastReading) && ReadingBox.Text != lastReading)
         {
-            ReadingBox.Text = lastReading;
+            SetReadingTextImmediate(lastReading);
+        }
+    }
+
+    private void SetReadingTextImmediate(string text)
+    {
+        _readingRefreshTimer.Stop();
+        _suppressReadingDebounce = true;
+        try
+        {
+            ReadingBox.Text = text;
             ReadingBox.CaretIndex = ReadingBox.Text.Length;
         }
+        finally
+        {
+            _suppressReadingDebounce = false;
+        }
+        RefreshAll();
     }
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        _readingRefreshTimer.Stop();
         if (_hideOnClose && !_allowClose)
         {
             e.Cancel = true;
@@ -123,12 +148,31 @@ public partial class AdjustmentWindow : Window
 
     private void OnReadingTextChanged(object sender, TextChangedEventArgs e)
     {
+        if (!IsLoaded || _suppressReadingDebounce) return;
+        _readingRefreshTimer.Stop();
+        _readingRefreshTimer.Start();
+    }
+
+    private void OnReadingBoxKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            _readingRefreshTimer.Stop();
+            RefreshAll();
+        }
+    }
+
+    private void OnReadingRefreshTimerTick(object? sender, EventArgs e)
+    {
+        _readingRefreshTimer.Stop();
         RefreshAll();
     }
 
     private void RefreshAll()
     {
         if (!IsLoaded) return;
+        _readingRefreshTimer.Stop();
 
         bool wasRefreshing = _isRefreshing;
         _isRefreshing = true;

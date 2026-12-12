@@ -21,29 +21,62 @@ if (-not (Test-Path "$DistDir\vimeu.dic")) {
 }
 
 Write-Host "==> Stopping existing VimeuHost process (if running)..."
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+$stamp = Get-Date -Format "yyyyMMdd_HHmmss_fff"
+
+# Rename VimeuHost.exe before stopping running processes so loaded VimeuTip.dll instances
+# cannot auto-respawn VimeuHost.exe mid-copy and re-lock vimeu.dic / DLLs.
+$existingHost = Join-Path $InstallDir "VimeuHost.exe"
+$hostBackup = $null
+if (Test-Path $existingHost) {
+    $hostBackup = "$existingHost.old.$stamp"
+    Move-Item $existingHost $hostBackup -Force
+}
+
 Get-Process -Name "VimeuHost" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 300
 
-Write-Host "==> Copying files to $InstallDir ..."
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-
-# Clean up any previously renamed .old* DLLs that are no longer locked.
-Get-ChildItem $InstallDir -Filter "*.old*" -ErrorAction SilentlyContinue | ForEach-Object {
+# Clean up any previously renamed .old* files that are no longer locked.
+Get-ChildItem $InstallDir -Filter "*.old*" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -ne $hostBackup } | ForEach-Object {
     Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue
 }
+foreach ($legacy in @("VimeuTip.dll", "VimeuTip.pdb")) {
+    $legacyPath = Join-Path $InstallDir $legacy
+    if (Test-Path $legacyPath) { Remove-Item $legacyPath -Force -ErrorAction SilentlyContinue }
+}
 
-# If VimeuTip64.dll / VimeuTip32.dll is currently loaded by running apps, Windows allows
-# renaming it to a unique filename so the new DLL can be copied in place immediately.
-$stamp = Get-Date -Format "yyyyMMdd_HHmmss_fff"
-foreach ($dll in @("VimeuTip64.dll", "VimeuTip32.dll")) {
-    $target = Join-Path $InstallDir $dll
-    if (Test-Path $target) {
-        $old = "$target.old.$stamp"
-        Move-Item $target $old -Force
+Write-Host "==> Copying files to $InstallDir ..."
+$files = Get-ChildItem $DistDir -File | Sort-Object { $_.Name -ieq "VimeuHost.exe" }
+foreach ($f in $files) {
+    $target = Join-Path $InstallDir $f.Name
+    $copied = $false
+    for ($i = 0; $i -lt 4; $i++) {
+        try {
+            Copy-Item $f.FullName $target -Force
+            $copied = $true
+            break
+        } catch {
+            Get-Process -Name "VimeuHost" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 150
+        }
+    }
+    if (-not $copied) {
+        $backup = "$target.old.$stamp"
+        Move-Item $target $backup -Force
+        try {
+            Copy-Item $f.FullName $target -Force
+        } catch {
+            if ((-not (Test-Path $target)) -and (Test-Path $backup)) {
+                Move-Item $backup $target -Force
+            }
+            throw
+        }
     }
 }
 
-Copy-Item "$DistDir\*" $InstallDir -Recurse -Force
+if ($hostBackup -and (Test-Path $hostBackup)) {
+    Remove-Item $hostBackup -Force -ErrorAction SilentlyContinue
+}
 
 Write-Host "==> Granting ALL APPLICATION PACKAGES (AppContainer) Read & Execute permissions..."
 & icacls $InstallDir /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T /Q | Out-Null

@@ -21,7 +21,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         InstallDirBox.Text = _installDir;
 
-        bool alreadyInstalled = File.Exists(Path.Combine(_installDir, "VimeuTip64.dll"));
+        bool alreadyInstalled = IsExistingInstallPresent(_installDir);
         if (alreadyInstalled)
             InstallButton.Content = "更新インストール";
         UninstallButton.IsEnabled = alreadyInstalled;
@@ -54,9 +54,14 @@ public partial class MainWindow : Window
     private void SetBusy(bool busy)
     {
         InstallButton.IsEnabled = !busy;
-        UninstallButton.IsEnabled = !busy && File.Exists(Path.Combine(_installDir, "VimeuTip64.dll"));
+        UninstallButton.IsEnabled = !busy && IsExistingInstallPresent(_installDir);
         CloseButton.IsEnabled = !busy;
     }
+
+    private static bool IsExistingInstallPresent(string installDir) =>
+        File.Exists(Path.Combine(installDir, "VimeuTip64.dll")) ||
+        File.Exists(Path.Combine(installDir, "VimeuHost.exe")) ||
+        File.Exists(Path.Combine(installDir, "VimeuUninstall.exe"));
 
     private async void OnInstallClick(object sender, RoutedEventArgs e)
     {
@@ -114,50 +119,104 @@ public partial class MainWindow : Window
         if (payloadStream is null)
             throw new InvalidOperationException("インストーラにペイロード (payload.zip) が含まれていません。scripts\\build-installer.ps1 でビルドしてください。");
 
-        Log("1/5 VimeuHost を停止しています...");
-        StopVimeuHost();
-        SetProgress(15);
-
         Directory.CreateDirectory(_installDir);
-
-        // Clean old renamed DLLs no longer locked
-        foreach (string oldFile in Directory.GetFiles(_installDir, "*.old*"))
-        {
-            try { File.Delete(oldFile); } catch { }
-        }
-
-        // Safely rename currently locked TSF DLLs so replacement succeeds immediately
         string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
-        foreach (string dll in new[] { "VimeuTip64.dll", "VimeuTip32.dll" })
-        {
-            string target = Path.Combine(_installDir, dll);
-            if (File.Exists(target))
-                File.Move(target, $"{target}.old.{stamp}", overwrite: true);
-        }
+        string stagingDir = Path.Combine(_installDir, $".staging_{stamp}");
 
-        Log($"2/5 ファイルを {_installDir} に展開しています...");
-        using (var archive = new ZipArchive(payloadStream, ZipArchiveMode.Read))
+        try
         {
-            int total = Math.Max(1, archive.Entries.Count);
-            int done = 0;
-            foreach (ZipArchiveEntry entry in archive.Entries)
+            Log("1/5 ペイロードを一時領域に展開しています...");
+            Directory.CreateDirectory(stagingDir);
+            using (var archive = new ZipArchive(payloadStream, ZipArchiveMode.Read))
             {
-                if (string.IsNullOrEmpty(entry.Name)) continue;
-                string destPath = Path.Combine(_installDir, entry.FullName);
-                string? destDir = Path.GetDirectoryName(destPath);
-                if (!string.IsNullOrEmpty(destDir))
-                    Directory.CreateDirectory(destDir);
-                entry.ExtractToFile(destPath, overwrite: true);
-                done++;
-                SetProgress(15 + (done * 50.0 / total));
+                int total = Math.Max(1, archive.Entries.Count);
+                int done = 0;
+                foreach (ZipArchiveEntry entry in archive.Entries)
+                {
+                    if (string.IsNullOrEmpty(entry.Name)) continue;
+                    string stagedPath = Path.Combine(stagingDir, entry.FullName);
+                    string? stagedParent = Path.GetDirectoryName(stagedPath);
+                    if (!string.IsNullOrEmpty(stagedParent))
+                        Directory.CreateDirectory(stagedParent);
+                    entry.ExtractToFile(stagedPath, overwrite: true);
+                    done++;
+                    SetProgress(5 + (done * 35.0 / total));
+                }
+            }
+
+            Log("2/5 VimeuHost を停止しています...");
+            // Rename VimeuHost.exe before killing running VimeuHost processes so loaded VimeuTip.dll
+            // instances in other apps cannot auto-respawn VimeuHost.exe mid-update and re-lock vimeu.dic.
+            string hostTarget = Path.Combine(_installDir, "VimeuHost.exe");
+            string? movedHostBackup = null;
+            if (File.Exists(hostTarget))
+            {
+                movedHostBackup = $"{hostTarget}.old.{stamp}";
+                File.Move(hostTarget, movedHostBackup, overwrite: true);
+            }
+            StopVimeuHost();
+            SetProgress(48);
+
+            // Clean old renamed files that are no longer locked
+            foreach (string oldFile in Directory.GetFiles(_installDir, "*.old*"))
+            {
+                if (string.Equals(oldFile, movedHostBackup, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                try { File.Delete(oldFile); } catch { }
+            }
+
+            // Remove legacy managed VimeuTip.dll/pdb if left over from older installs
+            foreach (string legacy in new[] { "VimeuTip.dll", "VimeuTip.pdb" })
+            {
+                string legacyPath = Path.Combine(_installDir, legacy);
+                if (File.Exists(legacyPath))
+                {
+                    try { File.Delete(legacyPath); } catch { }
+                }
+            }
+
+            Log($"3/5 ファイルを {_installDir} に配置しています...");
+            string[] stagedFiles = Directory.GetFiles(stagingDir, "*", SearchOption.AllDirectories);
+            // Place VimeuHost.exe last so nothing can launch it before all DLLs and vimeu.dic are ready.
+            Array.Sort(stagedFiles, static (a, b) =>
+            {
+                bool aIsHost = string.Equals(Path.GetFileName(a), "VimeuHost.exe", StringComparison.OrdinalIgnoreCase);
+                bool bIsHost = string.Equals(Path.GetFileName(b), "VimeuHost.exe", StringComparison.OrdinalIgnoreCase);
+                return aIsHost.CompareTo(bIsHost);
+            });
+
+            for (int i = 0; i < stagedFiles.Length; i++)
+            {
+                string src = stagedFiles[i];
+                string rel = Path.GetRelativePath(stagingDir, src);
+                string dst = Path.Combine(_installDir, rel);
+                string? dstParent = Path.GetDirectoryName(dst);
+                if (!string.IsNullOrEmpty(dstParent))
+                    Directory.CreateDirectory(dstParent);
+
+                ReplaceFileSafely(src, dst, stamp);
+                SetProgress(48 + ((i + 1) * 20.0 / Math.Max(1, stagedFiles.Length)));
+            }
+
+            if (movedHostBackup is not null)
+            {
+                try { File.Delete(movedHostBackup); } catch { }
             }
         }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(stagingDir))
+                    Directory.Delete(stagingDir, recursive: true);
+            }
+            catch { }
+        }
 
-        Log("3/5 AppContainer (UWP/Edge) アクセス権限を設定しています...");
+        Log("4/5 AppContainer 権限と Windows TSF IME プロファイルを登録しています...");
         RunProcess("icacls.exe", $"\"{_installDir}\" /grant \"*S-1-15-2-1:(OI)(CI)(RX)\" /T /Q");
-        SetProgress(75);
+        SetProgress(76);
 
-        Log("4/5 Windows TSF IME プロファイルを登録しています...");
         string regExe = Path.Combine(_installDir, "vimeu-reg.exe");
         string dll64 = Path.Combine(_installDir, "VimeuTip64.dll");
         string dll32 = Path.Combine(_installDir, "VimeuTip32.dll");
@@ -171,7 +230,7 @@ public partial class MainWindow : Window
         int rc = RunProcess(regExe, regArgs);
         if (rc != 0)
             throw new InvalidOperationException($"vimeu-reg register が終了コード {rc} で失敗しました。");
-        SetProgress(88);
+        SetProgress(90);
 
         // Register in Windows "Installed Apps" (Add/Remove Programs)
         WriteUninstallEntry(iconIco);
@@ -184,6 +243,48 @@ public partial class MainWindow : Window
             Arguments = $"\"{hostExe}\"",
             UseShellExecute = false,
         });
+    }
+
+    private static void ReplaceFileSafely(string stagedSrc, string destPath, string stamp)
+    {
+        if (!File.Exists(destPath))
+        {
+            File.Move(stagedSrc, destPath, overwrite: true);
+            return;
+        }
+
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                File.Move(stagedSrc, destPath, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 3)
+            {
+                StopVimeuHost();
+                Thread.Sleep(150);
+            }
+        }
+
+        // Destination is locked by another process (e.g. VimeuTip64.dll / VimeuTip32.dll loaded in apps):
+        // rename existing file to .old.<stamp> and immediately place the new file, rolling back on failure.
+        string backupPath = $"{destPath}.old.{stamp}";
+        File.Move(destPath, backupPath, overwrite: true);
+        try
+        {
+            File.Move(stagedSrc, destPath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (!File.Exists(destPath) && File.Exists(backupPath))
+                    File.Move(backupPath, destPath, overwrite: true);
+            }
+            catch { }
+            throw;
+        }
     }
 
     private void RunUninstall()

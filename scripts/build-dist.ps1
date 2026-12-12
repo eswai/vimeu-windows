@@ -22,12 +22,20 @@ if ($LASTEXITCODE -eq 0 -and (Test-Path "$repoRoot\src\Vimeu.Tsf\bin\Release\net
 }
 
 Write-Host "==> Publishing VimeuHost.exe (win-x64)..."
-dotnet publish "$repoRoot\src\Vimeu.Host\Vimeu.Host.csproj" -c Release -r win-x64 --no-self-contained -o $distDir --verbosity minimal
+dotnet publish "$repoRoot\src\Vimeu.Host\Vimeu.Host.csproj" -c Release -r win-x64 --no-self-contained --verbosity minimal
 if ($LASTEXITCODE -ne 0) { throw "VimeuHost publish failed" }
+Copy-Item "$repoRoot\src\Vimeu.Host\bin\Release\net10.0-windows\win-x64\publish\*" $distDir -Recurse -Force
 
 Write-Host "==> Publishing vimeu-reg.exe (win-x64)..."
-dotnet publish "$repoRoot\src\Tools\vimeu-reg\vimeu-reg.csproj" -c Release -r win-x64 --no-self-contained -o $distDir --verbosity minimal
+dotnet publish "$repoRoot\src\Tools\vimeu-reg\vimeu-reg.csproj" -c Release -r win-x64 --no-self-contained --verbosity minimal
 if ($LASTEXITCODE -ne 0) { throw "vimeu-reg publish failed" }
+Copy-Item "$repoRoot\src\Tools\vimeu-reg\bin\Release\net10.0-windows\win-x64\publish\*" $distDir -Recurse -Force
+
+# Remove any stale managed VimeuTip.dll/pdb from dist\ (only NativeAOT VimeuTip64/32.dll belong in dist\)
+foreach ($stale in @("VimeuTip.dll", "VimeuTip.pdb")) {
+    $stalePath = Join-Path $distDir $stale
+    if (Test-Path $stalePath) { Remove-Item $stalePath -Force }
+}
 
 if (Test-Path "$repoRoot\dict\vimeu.dic") {
     Copy-Item "$repoRoot\dict\vimeu.dic" "$distDir\vimeu.dic" -Force
