@@ -22,6 +22,7 @@ public partial class AdjustmentWindow : Window
     private readonly bool _hideOnClose;
     private bool _allowClose;
     private bool _isRefreshing;
+    private long _appliedReadingVersion;
     private List<Candidate> _candidates = [];
     private List<WordRowVm> _wordRows = [];
     private int _lastClickedCandidateIndex = -1;
@@ -52,7 +53,10 @@ public partial class AdjustmentWindow : Window
 
     public void OpenWithReading(string? reading)
     {
-        string seed = !string.IsNullOrEmpty(reading) ? reading : _engine.LastConversionReading;
+        (string lastReading, long version) = _engine.GetLastReadingSnapshot();
+        _appliedReadingVersion = version;
+
+        string seed = !string.IsNullOrEmpty(reading) ? reading : lastReading;
         if (!string.IsNullOrEmpty(seed) && ReadingBox.Text != seed)
         {
             ReadingBox.Text = seed;
@@ -68,6 +72,31 @@ public partial class AdjustmentWindow : Window
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
         Activate();
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        SyncReadingFromLastInput();
+    }
+
+    protected override void OnDeactivated(EventArgs e)
+    {
+        base.OnDeactivated(e);
+        _appliedReadingVersion = _engine.GetLastReadingSnapshot().Version;
+    }
+
+    private void SyncReadingFromLastInput()
+    {
+        (string lastReading, long version) = _engine.GetLastReadingSnapshot();
+        if (version == _appliedReadingVersion) return;
+        _appliedReadingVersion = version;
+
+        if (!string.IsNullOrEmpty(lastReading) && ReadingBox.Text != lastReading)
+        {
+            ReadingBox.Text = lastReading;
+            ReadingBox.CaretIndex = ReadingBox.Text.Length;
+        }
     }
 
     protected override void OnClosing(CancelEventArgs e)

@@ -18,6 +18,7 @@ public sealed class HostEngine : IDisposable
     private PartialCommitBoundaryRules? _boundaryRules;
     private VimeuSettings _settings;
     private string _lastConversionReading = "";
+    private long _lastConversionReadingVersion;
 
     public string? DictionaryPath { get; private set; }
     public string UserDirectoryPath { get; }
@@ -41,6 +42,11 @@ public sealed class HostEngine : IDisposable
     public string LastConversionReading
     {
         get { lock (_lock) return _lastConversionReading; }
+    }
+
+    public (string Reading, long Version) GetLastReadingSnapshot()
+    {
+        lock (_lock) return (_lastConversionReading, _lastConversionReadingVersion);
     }
 
     public event Action<VimeuSettings>? SettingsChanged;
@@ -77,7 +83,11 @@ public sealed class HostEngine : IDisposable
     public void RecordLastReading(string reading)
     {
         if (string.IsNullOrEmpty(reading)) return;
-        lock (_lock) _lastConversionReading = reading;
+        lock (_lock)
+        {
+            _lastConversionReading = reading;
+            _lastConversionReadingVersion++;
+        }
     }
 
     public List<Candidate> ConvertNow(string reading, int limit, int? previousRightId = null)
