@@ -447,6 +447,24 @@ public partial class AdjustmentWindow : Window
         BindingOperations.GetBindingExpression(box, TextBox.TextProperty)?.UpdateTarget();
     }
 
+    private void OnBoostWordClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: WordRowVm row } && _engine.Editor is DictionaryEditor ed)
+        {
+            ed.BoostWord(row.Knob.Reading, row.Knob.Surface, steps: 1);
+            RefreshAll();
+        }
+    }
+
+    private void OnWeakenWordClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: WordRowVm row } && _engine.Editor is DictionaryEditor ed)
+        {
+            ed.BoostWord(row.Knob.Reading, row.Knob.Surface, steps: -1);
+            RefreshAll();
+        }
+    }
+
     private void OnToggleDeleteWordClick(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: WordRowVm row } && _engine.Editor is DictionaryEditor ed)

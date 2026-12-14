@@ -123,6 +123,8 @@ public partial class MainWindow : Window
         string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
         string stagingDir = Path.Combine(_installDir, $".staging_{stamp}");
 
+        string hostTarget = Path.Combine(_installDir, "VimeuHost.exe");
+        string? movedHostBackup = null;
         try
         {
             Log("1/5 ペイロードを一時領域に展開しています...");
@@ -147,8 +149,6 @@ public partial class MainWindow : Window
             Log("2/5 VimeuHost を停止しています...");
             // Rename VimeuHost.exe before killing running VimeuHost processes so loaded VimeuTip.dll
             // instances in other apps cannot auto-respawn VimeuHost.exe mid-update and re-lock vimeu.dic.
-            string hostTarget = Path.Combine(_installDir, "VimeuHost.exe");
-            string? movedHostBackup = null;
             if (File.Exists(hostTarget))
             {
                 movedHostBackup = $"{hostTarget}.old.{stamp}";
@@ -205,6 +205,10 @@ public partial class MainWindow : Window
         }
         finally
         {
+            if (movedHostBackup is not null && !File.Exists(hostTarget) && File.Exists(movedHostBackup))
+            {
+                try { File.Move(movedHostBackup, hostTarget, overwrite: true); } catch { }
+            }
             try
             {
                 if (Directory.Exists(stagingDir))
@@ -260,10 +264,13 @@ public partial class MainWindow : Window
                 File.Move(stagedSrc, destPath, overwrite: true);
                 return;
             }
-            catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 3)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                StopVimeuHost();
-                Thread.Sleep(150);
+                if (attempt < 3)
+                {
+                    StopVimeuHost();
+                    Thread.Sleep(150);
+                }
             }
         }
 
