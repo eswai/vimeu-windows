@@ -181,16 +181,18 @@ public sealed partial class VimeuTextService :
             _langBarMgr = null;
         }
 
+        _composition = null;
+        _focusedContext = null;
+        _threadMgr = null;
+
         _pipe?.Send(new IpcRequest(0, IpcRequestKind.CloseSession, SessionId: _sessionId));
         _pipe?.Dispose();
         _pipe = null;
 
+        StaComDispatcher.DrainCurrentThread();
         _candidateWindow?.Dispose();
         _candidateWindow = null;
 
-        _composition = null;
-        _focusedContext = null;
-        _threadMgr = null;
         return TsfConstants.S_OK;
     }
 
@@ -325,22 +327,29 @@ public sealed partial class VimeuTextService :
 
     private void ProcessPendingAsyncUpdates()
     {
+        StaComDispatcher.DrainCurrentThread();
         while (_pendingAsyncUpdates.TryDequeue(out IpcResponse? res))
         {
             if (res.Generation < _lastAppliedGeneration) continue;
             if (_focusedContext is null) continue;
             _lastAppliedGeneration = res.Generation;
             ITfContext ctx = _focusedContext;
-            RunEditSession(ctx, ec => ApplyUpdate(ec, ctx, res));
+            IpcResponse captured = res;
+            RunEditSession(ctx, ec =>
+            {
+                if (captured.Generation >= _lastAppliedGeneration)
+                    ApplyUpdate(ec, ctx, captured);
+            }, allowAsync: true);
         }
     }
 
     // ── TSF EditSession Execution ───────────────────────────────────────────
 
-    private void RunEditSession(ITfContext context, Action<uint> work)
+    private void RunEditSession(ITfContext context, Action<uint> work, bool allowAsync = false)
     {
         var session = new LambdaEditSession(work);
-        _ = context.RequestEditSession(_clientId, session, TsfConstants.TF_ES_SYNC | TsfConstants.TF_ES_READWRITE, out _);
+        uint flags = (allowAsync ? TsfConstants.TF_ES_ASYNCDONTCARE : TsfConstants.TF_ES_SYNC) | TsfConstants.TF_ES_READWRITE;
+        _ = context.RequestEditSession(_clientId, session, flags, out _);
     }
 
     private unsafe void ApplyUpdate(uint ec, ITfContext context, IpcResponse res)
@@ -360,8 +369,9 @@ public sealed partial class VimeuTextService :
                     endCaret = cloned;
                 }
 
-                _ = _composition.EndComposition(ec);
+                ITfComposition comp = _composition;
                 _composition = null;
+                _ = comp.EndComposition(ec);
 
                 if (endCaret is not null)
                     SetCaretToRange(ec, context, endCaret);
@@ -388,8 +398,9 @@ public sealed partial class VimeuTextService :
                 char empty = '\0';
                 _ = compRange.SetText(ec, 0, &empty, 0);
             }
-            _ = _composition.EndComposition(ec);
+            ITfComposition comp = _composition;
             _composition = null;
+            _ = comp.EndComposition(ec);
         }
 
         if (res.ComposingText is string composingText)
@@ -516,7 +527,7 @@ public sealed partial class VimeuTextService :
 
     private static unsafe void SetCaretToRange(uint ec, ITfContext context, ITfRange range)
     {
-        void* pRange = ComInterfaceMarshaller<ITfRange>.ConvertToUnmanaged(range);
+        void* pRange = StaComInterfaceMarshaller<ITfRange>.ConvertToUnmanaged(range);
         if (pRange == null) return;
         try
         {
@@ -529,7 +540,7 @@ public sealed partial class VimeuTextService :
         }
         finally
         {
-            ComInterfaceMarshaller<ITfRange>.Free(pRange);
+            StaComInterfaceMarshaller<ITfRange>.Free(pRange);
         }
     }
 

@@ -43,6 +43,9 @@ public struct TfHaltCond
     public uint Flags;
 }
 
+/// <summary>
+/// ABI-exact Win32 <c>VARIANT</c> for <c>VT_I4</c> (24 bytes on x64, 16 bytes on x86).
+/// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct VariantInt32
 {
@@ -50,12 +53,19 @@ public struct VariantInt32
     public ushort Reserved1;
     public ushort Reserved2;
     public ushort Reserved3;
-    public int IntVal;
-    public int Pad;
+    public nint Data1;
+    public nint Data2;
 
     public const ushort VtI4 = 3;
 
-    public static VariantInt32 FromInt32(int value) => new() { Vt = VtI4, IntVal = value };
+    public readonly int IntVal => unchecked((int)Data1);
+
+    public static VariantInt32 FromInt32(int value) => new()
+    {
+        Vt = VtI4,
+        Data1 = (nint)(uint)value,
+        Data2 = 0,
+    };
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -121,7 +131,7 @@ public partial interface IClassFactory
 public partial interface ITfTextInputProcessor
 {
     [PreserveSig]
-    int Activate(ITfThreadMgr ptim, uint tid);
+    int Activate([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfThreadMgr>))] ITfThreadMgr ptim, uint tid);
 
     [PreserveSig]
     int Deactivate();
@@ -132,7 +142,7 @@ public partial interface ITfTextInputProcessor
 public partial interface ITfTextInputProcessorEx : ITfTextInputProcessor
 {
     [PreserveSig]
-    int ActivateEx(ITfThreadMgr ptim, uint tid, uint dwFlags);
+    int ActivateEx([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfThreadMgr>))] ITfThreadMgr ptim, uint tid, uint dwFlags);
 }
 
 [GeneratedComInterface]
@@ -143,13 +153,13 @@ public partial interface ITfThreadMgr
     [PreserveSig] int Deactivate();
     [PreserveSig] int CreateDocumentMgr(out nint ppdim);
     [PreserveSig] int EnumDocumentMgrs(out nint ppEnum);
-    [PreserveSig] int GetFocus(out ITfDocumentMgr? ppdimFocus);
-    [PreserveSig] int SetFocus(ITfDocumentMgr pdimFocus);
-    [PreserveSig] int AssociateFocus(nint hwnd, ITfDocumentMgr? pdimNew, out nint ppdimPrev);
+    [PreserveSig] int GetFocus([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfDocumentMgr>))] out ITfDocumentMgr? ppdimFocus);
+    [PreserveSig] int SetFocus([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfDocumentMgr>))] ITfDocumentMgr pdimFocus);
+    [PreserveSig] int AssociateFocus(nint hwnd, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfDocumentMgr>))] ITfDocumentMgr? pdimNew, out nint ppdimPrev);
     [PreserveSig] int IsThreadFocus(out int pfThreadFocus);
     [PreserveSig] int GetFunctionProvider(in Guid clsid, out nint ppFuncProv);
     [PreserveSig] int EnumFunctionProviders(out nint ppEnum);
-    [PreserveSig] int GetGlobalCompartment(out ITfCompartmentMgr ppCompMgr);
+    [PreserveSig] int GetGlobalCompartment([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfCompartmentMgr>))] out ITfCompartmentMgr ppCompMgr);
 }
 
 [GeneratedComInterface]
@@ -164,31 +174,31 @@ public partial interface ITfSource
 [Guid("AA80E80E-2021-11D2-93E0-0060B067B86E")]
 public partial interface ITfThreadMgrEventSink
 {
-    [PreserveSig] int OnInitDocumentMgr(ITfDocumentMgr pdim);
-    [PreserveSig] int OnUninitDocumentMgr(ITfDocumentMgr pdim);
-    [PreserveSig] int OnSetFocus(ITfDocumentMgr? pdimFocus, ITfDocumentMgr? pdimPrevFocus);
-    [PreserveSig] int OnPushContext(ITfContext pic);
-    [PreserveSig] int OnPopContext(ITfContext pic);
+    [PreserveSig] int OnInitDocumentMgr([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfDocumentMgr>))] ITfDocumentMgr pdim);
+    [PreserveSig] int OnUninitDocumentMgr([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfDocumentMgr>))] ITfDocumentMgr pdim);
+    [PreserveSig] int OnSetFocus([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfDocumentMgr>))] ITfDocumentMgr? pdimFocus, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfDocumentMgr>))] ITfDocumentMgr? pdimPrevFocus);
+    [PreserveSig] int OnPushContext([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] ITfContext pic);
+    [PreserveSig] int OnPopContext([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] ITfContext pic);
 }
 
 [GeneratedComInterface]
 [Guid("AA80E7F0-2021-11D2-93E0-0060B067B86E")]
 public partial interface ITfKeystrokeMgr
 {
-    [PreserveSig] int AdviseKeyEventSink(uint tid, ITfKeyEventSink pSink, [MarshalAs(UnmanagedType.Bool)] bool fForeground);
+    [PreserveSig] int AdviseKeyEventSink(uint tid, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfKeyEventSink>))] ITfKeyEventSink pSink, [MarshalAs(UnmanagedType.Bool)] bool fForeground);
     [PreserveSig] int UnadviseKeyEventSink(uint tid);
     [PreserveSig] int GetForeground(out Guid pclsid);
-    [PreserveSig] int TestKeyDown(ITfContext pic, nuint wParam, nint lParam, out int pfEaten);
-    [PreserveSig] int TestKeyUp(ITfContext pic, nuint wParam, nint lParam, out int pfEaten);
-    [PreserveSig] int KeyDown(ITfContext pic, nuint wParam, nint lParam, out int pfEaten);
-    [PreserveSig] int KeyUp(ITfContext pic, nuint wParam, nint lParam, out int pfEaten);
-    [PreserveSig] int GetPreservedKey(ITfContext pic, nint pprekey, out Guid pguid);
+    [PreserveSig] int TestKeyDown(nuint wParam, nint lParam, out int pfEaten);
+    [PreserveSig] int TestKeyUp(nuint wParam, nint lParam, out int pfEaten);
+    [PreserveSig] int KeyDown(nuint wParam, nint lParam, out int pfEaten);
+    [PreserveSig] int KeyUp(nuint wParam, nint lParam, out int pfEaten);
+    [PreserveSig] int GetPreservedKey([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] ITfContext pic, nint pprekey, out Guid pguid);
     [PreserveSig] int IsPreservedKey(in Guid rguid, nint pprekey, out int pfRegistered);
     [PreserveSig] int PreserveKey(uint tid, in Guid rguid, nint prekey, nint pchDesc, uint cchDesc);
     [PreserveSig] int UnpreserveKey(in Guid rguid, nint pprekey);
     [PreserveSig] int SetPreservedKeyDescription(in Guid rguid, nint pchDesc, uint cchDesc);
     [PreserveSig] int GetPreservedKeyDescription(in Guid rguid, out nint pbstrDesc);
-    [PreserveSig] int SimulatePreservedKey(ITfContext pic, in Guid rguid, out int pfEaten);
+    [PreserveSig] int SimulatePreservedKey([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] ITfContext pic, in Guid rguid, out int pfEaten);
 }
 
 [GeneratedComInterface]
@@ -196,22 +206,22 @@ public partial interface ITfKeystrokeMgr
 public partial interface ITfKeyEventSink
 {
     [PreserveSig] int OnSetFocus([MarshalAs(UnmanagedType.Bool)] bool fForeground);
-    [PreserveSig] int OnTestKeyDown(ITfContext pic, nuint wParam, nint lParam, out int pfEaten);
-    [PreserveSig] int OnTestKeyUp(ITfContext pic, nuint wParam, nint lParam, out int pfEaten);
-    [PreserveSig] int OnKeyDown(ITfContext pic, nuint wParam, nint lParam, out int pfEaten);
-    [PreserveSig] int OnKeyUp(ITfContext pic, nuint wParam, nint lParam, out int pfEaten);
-    [PreserveSig] int OnPreservedKey(ITfContext pic, in Guid rguid, out int pfEaten);
+    [PreserveSig] int OnTestKeyDown([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] ITfContext pic, nuint wParam, nint lParam, out int pfEaten);
+    [PreserveSig] int OnTestKeyUp([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] ITfContext pic, nuint wParam, nint lParam, out int pfEaten);
+    [PreserveSig] int OnKeyDown([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] ITfContext pic, nuint wParam, nint lParam, out int pfEaten);
+    [PreserveSig] int OnKeyUp([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] ITfContext pic, nuint wParam, nint lParam, out int pfEaten);
+    [PreserveSig] int OnPreservedKey([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] ITfContext pic, in Guid rguid, out int pfEaten);
 }
 
 [GeneratedComInterface]
 [Guid("AA80E7F4-2021-11D2-93E0-0060B067B86E")]
 public partial interface ITfDocumentMgr
 {
-    [PreserveSig] int CreateContext(uint tidOwner, uint dwFlags, nint punk, out ITfContext ppic, out uint pecTextStore);
-    [PreserveSig] int Push(ITfContext pic);
+    [PreserveSig] int CreateContext(uint tidOwner, uint dwFlags, nint punk, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] out ITfContext ppic, out uint pecTextStore);
+    [PreserveSig] int Push([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] ITfContext pic);
     [PreserveSig] int Pop(uint dwFlags);
-    [PreserveSig] int GetTop(out ITfContext? ppic);
-    [PreserveSig] int GetBase(out ITfContext? ppic);
+    [PreserveSig] int GetTop([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] out ITfContext? ppic);
+    [PreserveSig] int GetBase([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] out ITfContext? ppic);
     [PreserveSig] int EnumContexts(out nint ppEnum);
 }
 
@@ -219,16 +229,16 @@ public partial interface ITfDocumentMgr
 [Guid("AA80E7FD-2021-11D2-93E0-0060B067B86E")]
 public partial interface ITfContext
 {
-    [PreserveSig] int RequestEditSession(uint tid, ITfEditSession pes, uint dwFlags, out int phrSession);
+    [PreserveSig] int RequestEditSession(uint tid, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfEditSession>))] ITfEditSession pes, uint dwFlags, out int phrSession);
     [PreserveSig] int InWriteSession(uint tid, out int pfWriteSession);
     [PreserveSig] int GetSelection(uint ec, uint ulIndex, uint ulCount, out TfSelection pSelection, out uint pcFetched);
     [PreserveSig] int SetSelection(uint ec, uint ulCount, in TfSelection pSelection);
-    [PreserveSig] int GetStart(uint ec, out ITfRange ppStart);
-    [PreserveSig] int GetEnd(uint ec, out ITfRange ppEnd);
-    [PreserveSig] int GetActiveView(out ITfContextView? ppView);
+    [PreserveSig] int GetStart(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] out ITfRange ppStart);
+    [PreserveSig] int GetEnd(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] out ITfRange ppEnd);
+    [PreserveSig] int GetActiveView([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContextView>))] out ITfContextView? ppView);
     [PreserveSig] int EnumViews(out nint ppEnum);
     [PreserveSig] int GetStatus(out ulong pdcs);
-    [PreserveSig] int GetProperty(in Guid guidProp, out ITfProperty? ppProp);
+    [PreserveSig] int GetProperty(in Guid guidProp, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfProperty>))] out ITfProperty? ppProp);
     [PreserveSig] int GetAppProperty(in Guid guidProp, out nint ppProp);
     [PreserveSig] int TrackProperties(nint prgProp, uint cProp, nint prgAppProp, uint cAppProp, out nint ppProperty);
 }
@@ -244,19 +254,19 @@ public partial interface ITfEditSession
 [Guid("D40C8AAE-AC92-4FC7-9A11-0EE0E23AA39B")]
 public partial interface ITfContextComposition
 {
-    [PreserveSig] int StartComposition(uint ecWrite, ITfRange pCompositionRange, ITfCompositionSink? pSink, out ITfComposition? ppComposition);
+    [PreserveSig] int StartComposition(uint ecWrite, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pCompositionRange, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfCompositionSink>))] ITfCompositionSink? pSink, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfComposition>))] out ITfComposition? ppComposition);
     [PreserveSig] int EnumCompositions(out nint ppEnum);
-    [PreserveSig] int FindComposition(uint ecRead, ITfRange pTestRange, out nint ppEnum);
-    [PreserveSig] int TakeOwnership(uint ecWrite, ITfComposition pComposition, ITfCompositionSink? pSink);
+    [PreserveSig] int FindComposition(uint ecRead, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pTestRange, out nint ppEnum);
+    [PreserveSig] int TakeOwnership(uint ecWrite, nint pCompositionView, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfCompositionSink>))] ITfCompositionSink? pSink, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfComposition>))] out ITfComposition? ppComposition);
 }
 
 [GeneratedComInterface]
 [Guid("20168D64-5A8F-4A5A-B7BD-CFA29F4D0FD9")]
 public partial interface ITfComposition
 {
-    [PreserveSig] int GetRange(out ITfRange? ppRange);
-    [PreserveSig] int ShiftStart(uint ecWrite, ITfRange pNewStart);
-    [PreserveSig] int ShiftEnd(uint ecWrite, ITfRange pNewEnd);
+    [PreserveSig] int GetRange([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] out ITfRange? ppRange);
+    [PreserveSig] int ShiftStart(uint ecWrite, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pNewStart);
+    [PreserveSig] int ShiftEnd(uint ecWrite, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pNewEnd);
     [PreserveSig] int EndComposition(uint ecWrite);
 }
 
@@ -264,7 +274,7 @@ public partial interface ITfComposition
 [Guid("A781718C-579A-4B15-A280-32B8577ACC5E")]
 public partial interface ITfCompositionSink
 {
-    [PreserveSig] int OnCompositionTerminated(uint ecWrite, ITfComposition pComposition);
+    [PreserveSig] int OnCompositionTerminated(uint ecWrite, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfComposition>))] ITfComposition pComposition);
 }
 
 [GeneratedComInterface]
@@ -272,10 +282,10 @@ public partial interface ITfCompositionSink
 public partial interface ITfInsertAtSelection
 {
     [PreserveSig]
-    unsafe int InsertTextAtSelection(uint ec, uint dwFlags, char* pchText, int cch, out ITfRange? ppRange);
+    unsafe int InsertTextAtSelection(uint ec, uint dwFlags, char* pchText, int cch, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] out ITfRange? ppRange);
 
     [PreserveSig]
-    int InsertEmbeddedAtSelection(uint ec, uint dwFlags, nint pDataObject, out ITfRange? ppRange);
+    int InsertEmbeddedAtSelection(uint ec, uint dwFlags, nint pDataObject, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] out ITfRange? ppRange);
 }
 
 [GeneratedComInterface]
@@ -288,32 +298,31 @@ public partial interface ITfRange
     [PreserveSig] int GetEmbedded(uint ec, in Guid rguidService, in Guid riid, out nint ppunk);
     [PreserveSig] int InsertEmbedded(uint ec, uint dwFlags, nint pDataObject);
     [PreserveSig] int ShiftStart(uint ec, int cchReq, out int pcch, nint pHalt);
-    [PreserveSig] int ShiftStartToRange(uint ec, ITfRange pRange, int aPos);
     [PreserveSig] int ShiftEnd(uint ec, int cchReq, out int pcch, nint pHalt);
-    [PreserveSig] int ShiftEndToRange(uint ec, ITfRange pRange, int aPos);
+    [PreserveSig] int ShiftStartToRange(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pRange, int aPos);
+    [PreserveSig] int ShiftEndToRange(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pRange, int aPos);
     [PreserveSig] int ShiftStartRegion(uint ec, int dir, out int pfNoRegion);
     [PreserveSig] int ShiftEndRegion(uint ec, int dir, out int pfNoRegion);
     [PreserveSig] int IsEmpty(uint ec, out int pfEmpty);
     [PreserveSig] int Collapse(uint ec, int aPos);
-    [PreserveSig] int IsEqualStart(uint ec, ITfRange pWith, int aPos, out int pfEqual);
-    [PreserveSig] int IsEqualEnd(uint ec, ITfRange pWith, int aPos, out int pfEqual);
-    [PreserveSig] int CompareStart(uint ec, ITfRange pWith, int aPos, out int plResult);
-    [PreserveSig] int CompareEnd(uint ec, ITfRange pWith, int aPos, out int plResult);
+    [PreserveSig] int IsEqualStart(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pWith, int aPos, out int pfEqual);
+    [PreserveSig] int IsEqualEnd(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pWith, int aPos, out int pfEqual);
+    [PreserveSig] int CompareStart(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pWith, int aPos, out int plResult);
+    [PreserveSig] int CompareEnd(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pWith, int aPos, out int plResult);
     [PreserveSig] int AdjustForInsert(uint ec, uint cchInsert, out int pfInsertOk);
     [PreserveSig] int GetGravity(out int pgStart, out int pgEnd);
     [PreserveSig] int SetGravity(uint ec, int gStart, int gEnd);
-    [PreserveSig] int Clone(out ITfRange ppClone);
-    [PreserveSig] int GetContext(out ITfContext ppContext);
+    [PreserveSig] int Clone([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] out ITfRange ppClone);
+    [PreserveSig] int GetContext([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] out ITfContext ppContext);
 }
 
 [GeneratedComInterface]
 [Guid("2433BF8E-0F9B-435C-BA2C-180611978C30")]
 public partial interface ITfContextView
 {
-    [PreserveSig] int GetRangeFromPoint(uint ec, in Win32Point ppt, uint dwFlags, out ITfRange ppRange);
-    [PreserveSig] int GetTextExt(uint ec, ITfRange pRange, out Win32Rect prc, out int pfClipped);
+    [PreserveSig] int GetRangeFromPoint(uint ec, in Win32Point ppt, uint dwFlags, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] out ITfRange ppRange);
+    [PreserveSig] int GetTextExt(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pRange, out Win32Rect prc, out int pfClipped);
     [PreserveSig] int GetScreenExt(out Win32Rect prc);
-    [PreserveSig] int GetStatus(out uint pdcs);
     [PreserveSig] int GetWnd(out nint phwnd);
 }
 
@@ -321,7 +330,7 @@ public partial interface ITfContextView
 [Guid("7DCF57AC-18AD-438B-824D-979BFFB74B7C")]
 public partial interface ITfCompartmentMgr
 {
-    [PreserveSig] int GetCompartment(in Guid rguid, out ITfCompartment ppcomp);
+    [PreserveSig] int GetCompartment(in Guid rguid, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfCompartment>))] out ITfCompartment ppcomp);
     [PreserveSig] int ClearCompartment(uint tid, in Guid rguid);
     [PreserveSig] int EnumCompartments(out nint ppEnum);
 }
@@ -346,19 +355,19 @@ public partial interface ITfCompartmentEventSink
 public partial interface ITfReadOnlyProperty
 {
     [PreserveSig] int GetType(out Guid pguid);
-    [PreserveSig] int EnumRanges(uint ec, out nint ppEnum, ITfRange? pTargetRange);
-    [PreserveSig] int GetValue(uint ec, ITfRange pRange, out VariantInt32 pvarValue);
-    [PreserveSig] int GetContext(out ITfContext ppContext);
+    [PreserveSig] int EnumRanges(uint ec, out nint ppEnum, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange? pTargetRange);
+    [PreserveSig] int GetValue(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pRange, out VariantInt32 pvarValue);
+    [PreserveSig] int GetContext([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfContext>))] out ITfContext ppContext);
 }
 
 [GeneratedComInterface]
 [Guid("E2449660-9542-11D2-BF46-00105A2799B5")]
 public partial interface ITfProperty : ITfReadOnlyProperty
 {
-    [PreserveSig] int FindRange(uint ec, ITfRange pRange, out ITfRange ppRange, int aPos);
-    [PreserveSig] int SetValueStore(uint ec, ITfRange pRange, nint pStore);
-    [PreserveSig] int SetValue(uint ec, ITfRange pRange, in VariantInt32 pvarValue);
-    [PreserveSig] int Clear(uint ec, ITfRange pRange);
+    [PreserveSig] int FindRange(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pRange, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] out ITfRange ppRange, int aPos);
+    [PreserveSig] int SetValueStore(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pRange, nint pStore);
+    [PreserveSig] int SetValue(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pRange, in VariantInt32 pvarValue);
+    [PreserveSig] int Clear(uint ec, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfRange>))] ITfRange pRange);
 }
 
 [GeneratedComInterface]
@@ -376,7 +385,7 @@ public partial interface ITfDisplayAttributeInfo
 [Guid("7CEF04D7-CB75-4E80-A7AB-5F5BC7D332DE")]
 public partial interface IEnumTfDisplayAttributeInfo
 {
-    [PreserveSig] int Clone(out IEnumTfDisplayAttributeInfo ppEnum);
+    [PreserveSig] int Clone([MarshalUsing(typeof(StaComInterfaceMarshaller<IEnumTfDisplayAttributeInfo>))] out IEnumTfDisplayAttributeInfo ppEnum);
     [PreserveSig] unsafe int Next(uint ulCount, nint* rgInfo, out uint pcFetched);
     [PreserveSig] int Reset();
     [PreserveSig] int Skip(uint ulCount);
@@ -386,8 +395,8 @@ public partial interface IEnumTfDisplayAttributeInfo
 [Guid("FEE47777-163C-4769-996A-6E9C50AD8F54")]
 public partial interface ITfDisplayAttributeProvider
 {
-    [PreserveSig] int EnumDisplayAttributeInfo(out IEnumTfDisplayAttributeInfo ppEnum);
-    [PreserveSig] int GetDisplayAttributeInfo(in Guid guid, out ITfDisplayAttributeInfo? ppInfo);
+    [PreserveSig] int EnumDisplayAttributeInfo([MarshalUsing(typeof(StaComInterfaceMarshaller<IEnumTfDisplayAttributeInfo>))] out IEnumTfDisplayAttributeInfo ppEnum);
+    [PreserveSig] int GetDisplayAttributeInfo(in Guid guid, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfDisplayAttributeInfo>))] out ITfDisplayAttributeInfo? ppInfo);
 }
 
 [GeneratedComInterface]
@@ -453,10 +462,10 @@ public partial interface ITfLangBarItemButton : ITfLangBarItem
 public partial interface ITfLangBarItemMgr
 {
     [PreserveSig] int EnumItems(out nint ppEnum);
-    [PreserveSig] int GetItem(in Guid rguid, out ITfLangBarItem? ppItem);
-    [PreserveSig] int AddItem(ITfLangBarItem punk);
-    [PreserveSig] int RemoveItem(ITfLangBarItem punk);
-    [PreserveSig] int AdviseItemSink(ITfLangBarItemSink punk, out uint pdwCookie, in Guid rguidItem);
+    [PreserveSig] int GetItem(in Guid rguid, [MarshalUsing(typeof(StaComInterfaceMarshaller<ITfLangBarItem>))] out ITfLangBarItem? ppItem);
+    [PreserveSig] int AddItem([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfLangBarItem>))] ITfLangBarItem punk);
+    [PreserveSig] int RemoveItem([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfLangBarItem>))] ITfLangBarItem punk);
+    [PreserveSig] int AdviseItemSink([MarshalUsing(typeof(StaComInterfaceMarshaller<ITfLangBarItemSink>))] ITfLangBarItemSink punk, out uint pdwCookie, in Guid rguidItem);
     [PreserveSig] int UnadviseItemSink(uint dwCookie);
     [PreserveSig] int GetItemFloatingRect(uint dwThreadId, in Guid rguid, out Win32Rect prc);
     [PreserveSig] int GetItemsStatus(uint ulCount, in Guid prgguid, out uint pdwStatus);

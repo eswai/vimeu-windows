@@ -9,7 +9,7 @@ namespace Vimeu.Tsf;
 /// </summary>
 public static unsafe class DllExports
 {
-    internal static readonly StrategyBasedComWrappers ComWrappers = new();
+    internal static readonly StaComWrappers ComWrappers = StaComWrappers.Instance;
     private static readonly VimeuClassFactory Factory = new();
 
     [UnmanagedCallersOnly(EntryPoint = "DllGetClassObject")]
@@ -18,20 +18,28 @@ public static unsafe class DllExports
         if (ppv == null) return TsfConstants.E_FAIL;
         *ppv = 0;
 
-        if (rclsid == null || riid == null) return TsfConstants.E_FAIL;
-        if (*rclsid != VimeuGuids.TextServiceClsid)
-            return TsfConstants.CLASS_E_CLASSNOTAVAILABLE;
+        try
+        {
+            if (rclsid == null || riid == null) return TsfConstants.E_FAIL;
+            if (*rclsid != VimeuGuids.TextServiceClsid)
+                return TsfConstants.CLASS_E_CLASSNOTAVAILABLE;
 
-        if (*riid != VimeuGuids.IidIClassFactory && *riid != VimeuGuids.IidIUnknown)
-            return TsfConstants.E_NOINTERFACE;
+            if (*riid != VimeuGuids.IidIClassFactory && *riid != VimeuGuids.IidIUnknown)
+                return TsfConstants.E_NOINTERFACE;
 
-        nint punk = ComWrappers.GetOrCreateComInterfaceForObject(Factory, CreateComInterfaceFlags.None);
-        int hr = Marshal.QueryInterface(punk, in *riid, out nint target);
-        Marshal.Release(punk);
-        if (hr < 0) return hr;
+            nint punk = ComWrappers.GetOrCreateComInterfaceForObject(Factory, CreateComInterfaceFlags.None);
+            int hr = Marshal.QueryInterface(punk, in *riid, out nint target);
+            Marshal.Release(punk);
+            if (hr < 0) return hr;
 
-        *ppv = target;
-        return TsfConstants.S_OK;
+            *ppv = target;
+            return TsfConstants.S_OK;
+        }
+        catch
+        {
+            *ppv = 0;
+            return TsfConstants.E_FAIL;
+        }
     }
 
     /// <summary>

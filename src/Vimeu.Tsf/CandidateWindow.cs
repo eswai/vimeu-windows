@@ -75,6 +75,8 @@ internal sealed unsafe class CandidateWindow : IDisposable
             0, 0, 0, 0,
             HWND_MESSAGE, 0, hInstance, GCHandle.ToIntPtr(_selfHandle));
 
+        StaComDispatcher.AttachWindow(_msgHwnd);
+
         _font = CreateFontW(
             -18, 0, 0, 0, 400, 0, 0, 0, 128, 0, 0, 5, 0, "Yu Gothic UI");
     }
@@ -240,43 +242,77 @@ internal sealed unsafe class CandidateWindow : IDisposable
     private static nint StaticWndProc(nint hwnd, uint msg, nuint wParam, nint lParam)
     {
         const uint WM_NCCREATE = 0x0081;
+        const uint WM_NCDESTROY = 0x0082;
         const int GWLP_USERDATA = -21;
 
-        if (msg == WM_NCCREATE)
+        try
         {
-            var cs = (CreateStructW*)lParam;
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs->LpCreateParams);
-            return DefWindowProcW(hwnd, msg, wParam, lParam);
-        }
-
-        nint userData = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-        if (userData != 0)
-        {
-            var handle = GCHandle.FromIntPtr(userData);
-            if (handle.Target is CandidateWindow self)
+            if (msg == WM_NCCREATE)
             {
-                if (msg == WmVimeuAsyncUpdate)
+                var cs = (CreateStructW*)lParam;
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs->LpCreateParams);
+                return DefWindowProcW(hwnd, msg, wParam, lParam);
+            }
+
+            if (msg == WM_NCDESTROY)
+            {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                return DefWindowProcW(hwnd, msg, wParam, lParam);
+            }
+
+            if (msg == StaThreadReleaseQueue.WmVimeuReleaseCom)
+            {
+                StaComDispatcher.DrainCurrentThread();
+                return 0;
+            }
+
+            nint userData = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+            if (userData != 0)
+            {
+                var handle = GCHandle.FromIntPtr(userData);
+                if (handle.Target is CandidateWindow self)
                 {
-                    self._onAsyncMessage();
-                    return 0;
-                }
-                if (msg == WM_ERASEBKGND)
-                    return 1;
-                if (msg == WM_PAINT)
-                {
-                    self.Paint(hwnd);
-                    return 0;
+                    if (msg == WmVimeuAsyncUpdate)
+                    {
+                        self._onAsyncMessage();
+                        return 0;
+                    }
+                    if (msg == WM_ERASEBKGND)
+                        return 1;
+                    if (msg == WM_PAINT)
+                    {
+                        self.Paint(hwnd);
+                        return 0;
+                    }
                 }
             }
-        }
 
-        return DefWindowProcW(hwnd, msg, wParam, lParam);
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+        catch
+        {
+            // Never allow a managed exception to escape an [UnmanagedCallersOnly] WndProc (NativeAOT FailFast).
+            return 0;
+        }
     }
 
     public void Dispose()
     {
-        if (_hwnd != 0) { DestroyWindow(_hwnd); _hwnd = 0; }
-        if (_msgHwnd != 0) { DestroyWindow(_msgHwnd); _msgHwnd = 0; }
+        const int GWLP_USERDATA = -21;
+
+        if (_msgHwnd != 0)
+        {
+            StaComDispatcher.DetachWindow(_msgHwnd);
+            SetWindowLongPtrW(_msgHwnd, GWLP_USERDATA, 0);
+            DestroyWindow(_msgHwnd);
+            _msgHwnd = 0;
+        }
+        if (_hwnd != 0)
+        {
+            SetWindowLongPtrW(_hwnd, GWLP_USERDATA, 0);
+            DestroyWindow(_hwnd);
+            _hwnd = 0;
+        }
         if (_font != 0) { DeleteObject(_font); _font = 0; }
         if (_selfHandle.IsAllocated) _selfHandle.Free();
     }
