@@ -37,6 +37,12 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "vimeu-reg", "src\Tools\vime
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Vimeu.Setup", "src\Tools\Vimeu.Setup\Vimeu.Setup.csproj", "{75463940-4CC8-4ACB-9BD5-DFEA91A5BB53}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Vimeu.Tsf.Tests", "tests\Vimeu.Tsf.Tests\Vimeu.Tsf.Tests.csproj", "{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72D-47B6-A68D-7590B98EB39B}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -251,8 +257,23 @@ Global
 		{75463940-4CC8-4ACB-9BD5-DFEA91A5BB53}.Release|x64.Build.0 = Release|Any CPU
 		{75463940-4CC8-4ACB-9BD5-DFEA91A5BB53}.Release|x86.ActiveCfg = Release|Any CPU
 		{75463940-4CC8-4ACB-9BD5-DFEA91A5BB53}.Release|x86.Build.0 = Release|Any CPU
+		{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61}.Debug|x64.Build.0 = Debug|Any CPU
+		{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61}.Debug|x86.Build.0 = Debug|Any CPU
+		{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61}.Release|x64.ActiveCfg = Release|Any CPU
+		{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61}.Release|x64.Build.0 = Release|Any CPU
+		{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61}.Release|x86.ActiveCfg = Release|Any CPU
+		{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{F8FA0AA5-B55F-4784-9E6F-A4D092A4EC61} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

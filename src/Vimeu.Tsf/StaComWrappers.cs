@@ -152,7 +152,11 @@ public static unsafe class StaComInterfaceMarshaller<T>
     {
         if (managed is null) return null;
 
-        nint pUnk = StaComWrappers.Instance.GetOrCreateComInterfaceForObject(managed, CreateComInterfaceFlags.None);
+        if (!ComWrappers.TryGetComInstance(managed, out nint pUnk))
+        {
+            pUnk = StaComWrappers.Instance.GetOrCreateComInterfaceForObject(managed, CreateComInterfaceFlags.None);
+        }
+
         IIUnknownDerivedDetails? details = StrategyBasedComWrappers.DefaultIUnknownInterfaceDetailsStrategy
             .GetIUnknownDerivedDetails(typeof(T).TypeHandle);
         if (details is not null)

@@ -11,6 +11,9 @@
     <SelfContained>true</SelfContained>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Vimeu.Tsf.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Vimeu.Ipc\Vimeu.Ipc.csproj" />
   </ItemGroup>
 </Project>

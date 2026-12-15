@@ -271,7 +271,6 @@ public sealed partial class VimeuTextService :
         }
         else
         {
-            _lastAppliedGeneration = res.Generation;
             if (res.OpenStateChanged is bool newOpen)
             {
                 _isOpen = newOpen;
@@ -280,11 +279,23 @@ public sealed partial class VimeuTextService :
             }
             if (NeedsEditSession(res))
             {
-                RunEditSession(pic, ec => ApplyUpdate(ec, pic, res));
+                IpcResponse captured = res;
+                RunEditSession(pic, ec =>
+                {
+                    DrainPendingAsyncUpdates(ec, pic, captured.Generation);
+                    if (captured.Generation >= _lastAppliedGeneration)
+                    {
+                        _lastAppliedGeneration = captured.Generation;
+                        ApplyUpdate(ec, pic, captured);
+                    }
+                }, allowAsync: true);
             }
-            else if (res.HideCandidates)
+            else
             {
-                _candidateWindow?.Hide();
+                if (res.Generation > _lastAppliedGeneration)
+                    _lastAppliedGeneration = res.Generation;
+                if (res.HideCandidates)
+                    _candidateWindow?.Hide();
             }
         }
 
@@ -328,18 +339,25 @@ public sealed partial class VimeuTextService :
     private void ProcessPendingAsyncUpdates()
     {
         StaComDispatcher.DrainCurrentThread();
-        while (_pendingAsyncUpdates.TryDequeue(out IpcResponse? res))
+        if (_pendingAsyncUpdates.IsEmpty || _focusedContext is not ITfContext ctx)
+            return;
+
+        RunEditSession(ctx, ec => DrainPendingAsyncUpdates(ec, ctx), allowAsync: true);
+    }
+
+    private void DrainPendingAsyncUpdates(uint ec, ITfContext ctx, ulong maxGeneration = ulong.MaxValue)
+    {
+        while (_pendingAsyncUpdates.TryPeek(out IpcResponse? res))
         {
-            if (res.Generation < _lastAppliedGeneration) continue;
-            if (_focusedContext is null) continue;
+            if (res.Generation > maxGeneration)
+                break;
+
+            _ = _pendingAsyncUpdates.TryDequeue(out _);
+            if (res.Generation < _lastAppliedGeneration)
+                continue;
+
             _lastAppliedGeneration = res.Generation;
-            ITfContext ctx = _focusedContext;
-            IpcResponse captured = res;
-            RunEditSession(ctx, ec =>
-            {
-                if (captured.Generation >= _lastAppliedGeneration)
-                    ApplyUpdate(ec, ctx, captured);
-            }, allowAsync: true);
+            ApplyUpdate(ec, ctx, res);
         }
     }
 
@@ -469,7 +487,7 @@ public sealed partial class VimeuTextService :
             return false;
         }
 
-        var selRange = (ITfRange)DllExports.ComWrappers.GetOrCreateObjectForComInstance(sel.Range, CreateObjectFlags.None);
+        var selRange = (ITfRange)DllExports.ComWrappers.GetOrCreateObjectForComInstance(sel.Range, CreateObjectFlags.Unwrap);
         try
         {
             if (selRange.IsEmpty(ec, out int isEmpty) != TsfConstants.S_OK || isEmpty == 0)
