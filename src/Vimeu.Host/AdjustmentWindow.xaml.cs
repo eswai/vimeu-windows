@@ -10,8 +10,8 @@ using Vimeu.Engine;
 using Vimeu.Input;
 using Vimeu.UserDict;
 using Brush = System.Windows.Media.Brush;
-using Brushes = System.Windows.Media.Brushes;
 using Color = System.Windows.Media.Color;
+using ComboBox = System.Windows.Controls.ComboBox;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using TextBox = System.Windows.Controls.TextBox;
 
@@ -21,6 +21,28 @@ public partial class AdjustmentWindow : Window
 {
     private static readonly TimeSpan ReadingRefreshDebounceInterval = TimeSpan.FromMilliseconds(1000);
 
+    // Theme brushes for ViewModels (kept in sync with Themes/AdjustmentTheme.xaml)
+    private static readonly Brush SurfaceBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x15, 0x1C, 0x27)));
+    private static readonly Brush SurfaceActiveBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x16, 0x29, 0x3D)));
+    private static readonly Brush BorderDefaultBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x23, 0x2F, 0x42)));
+    private static readonly Brush BorderAccentBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x2E, 0x7E, 0xA6)));
+    private static readonly Brush BorderAmberBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x59, 0xEA, 0xB3, 0x08)));
+    private static readonly Brush BorderRedBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x59, 0xF8, 0x71, 0x71)));
+    private static readonly Brush BorderGreenBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x59, 0x34, 0xD3, 0x99)));
+
+    private static readonly Brush DotCyanBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)));
+    private static readonly Brush DotAmberBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xEA, 0xB3, 0x08)));
+    private static readonly Brush DotRedBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xF8, 0x71, 0x71)));
+    private static readonly Brush DotMutedBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x47, 0x55, 0x69)));
+
+    private static readonly Brush TextPrimaryBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)));
+    private static readonly Brush TextAmberBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFD, 0xE0, 0x47)));
+    private static readonly Brush TextGreenBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x6E, 0xE7, 0xB7)));
+    private static readonly Brush TextRedBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFC, 0xA5, 0xA5)));
+
+    private static readonly Brush BadgeGreenBgBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x24, 0x34, 0xD3, 0x99)));
+    private static readonly Brush BadgeRedBgBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x24, 0xF8, 0x71, 0x71)));
+
     private readonly HostEngine _engine;
     private readonly bool _hideOnClose;
     private readonly DispatcherTimer _readingRefreshTimer;
@@ -29,9 +51,16 @@ public partial class AdjustmentWindow : Window
     private bool _suppressReadingDebounce;
     private long _appliedReadingVersion;
     private List<Candidate> _candidates = [];
+    private List<WordRowVm> _allWordRows = [];
     private List<WordRowVm> _wordRows = [];
     private int _lastClickedCandidateIndex = -1;
     private int _highlightScrollStep;
+
+    private static SolidColorBrush Freeze(SolidColorBrush brush)
+    {
+        brush.Freeze();
+        return brush;
+    }
 
     public AdjustmentWindow(HostEngine engine, bool hideOnClose = true)
     {
@@ -44,6 +73,7 @@ public partial class AdjustmentWindow : Window
         _readingRefreshTimer.Tick += OnReadingRefreshTimerTick;
         InitializeComponent();
         Loaded += (_, _) => RefreshAll();
+        StateChanged += OnWindowStateChanged;
         LoadSettingsIntoUi(_engine.Settings);
         RefreshAll();
     }
@@ -94,6 +124,53 @@ public partial class AdjustmentWindow : Window
         base.OnDeactivated(e);
         _appliedReadingVersion = _engine.GetLastReadingSnapshot().Version;
     }
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        if (WindowState == WindowState.Maximized)
+        {
+            WindowFrameBorder.CornerRadius = new CornerRadius(0);
+            WindowFrameBorder.Margin = new Thickness(7);
+        }
+        else
+        {
+            WindowFrameBorder.CornerRadius = new CornerRadius(12);
+            WindowFrameBorder.Margin = new Thickness(0);
+        }
+    }
+
+    private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            // Let a focused word-cost TextBox revert its own edit first.
+            if (Keyboard.FocusedElement is TextBox box && box.Tag is WordRowVm)
+                return;
+
+            e.Handled = true;
+            Close();
+        }
+        else if ((e.Key == Key.Up || e.Key == Key.Down) &&
+                 TabSettings.IsChecked != true &&
+                 Keyboard.FocusedElement is not ComboBox &&
+                 Keyboard.FocusedElement is not ComboBoxItem &&
+                 Keyboard.FocusedElement is not TextBox)
+        {
+            if (_candidates.Count == 0) return;
+            int next = CandidatesList.SelectedIndex + (e.Key == Key.Down ? 1 : -1);
+            next = Math.Clamp(next, 0, _candidates.Count - 1);
+            if (next != CandidatesList.SelectedIndex)
+            {
+                CandidatesList.SelectedIndex = next;
+                CandidatesList.ScrollIntoView(CandidatesList.SelectedItem);
+            }
+            e.Handled = true;
+        }
+    }
+
+    private void OnRefreshClick(object sender, RoutedEventArgs e) => RefreshAll();
+
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
 
     private void SyncReadingFromLastInput()
     {
@@ -146,6 +223,12 @@ public partial class AdjustmentWindow : Window
         SettingsPane.Visibility = isSettings ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private void OnWordFilterChanged(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        ApplyWordFilter();
+    }
+
     private void OnReadingTextChanged(object sender, TextChangedEventArgs e)
     {
         if (!IsLoaded || _suppressReadingDebounce) return;
@@ -178,16 +261,18 @@ public partial class AdjustmentWindow : Window
         _isRefreshing = true;
         try
         {
+            LiveBadge.Visibility = _engine.Settings.LiveConversion ? Visibility.Visible : Visibility.Collapsed;
+
             DictionaryEditor? editor = _engine.Editor;
             string? err = _engine.LoadError ?? editor?.LastError;
             if (!string.IsNullOrEmpty(err))
             {
                 ErrorBanner.Text = err;
-                ErrorBanner.Visibility = Visibility.Visible;
+                ErrorBannerContainer.Visibility = Visibility.Visible;
             }
             else
             {
-                ErrorBanner.Visibility = Visibility.Collapsed;
+                ErrorBannerContainer.Visibility = Visibility.Collapsed;
             }
 
             string reading = ReadingBox.Text.Trim();
@@ -206,8 +291,8 @@ public partial class AdjustmentWindow : Window
             for (int i = 0; i < _candidates.Count; i++)
             {
                 Candidate c = _candidates[i];
-                double wWidth = Math.Clamp((double)Math.Max(0, c.WordCost) / maxCost * 250.0, 0, 250);
-                double cWidth = Math.Clamp((double)Math.Max(0, c.ConnectionCost) / maxCost * 250.0, 0, 250);
+                double wWidth = Math.Clamp((double)Math.Max(0, c.WordCost) / maxCost * 180.0, 0, 180);
+                double cWidth = Math.Clamp((double)Math.Max(0, c.ConnectionCost) / maxCost * 180.0, 0, 180);
                 string segText = string.Join(" | ", c.Segments.Select(static s => s.Surface));
                 string summary = $"{c.Cost} ({c.WordCost}+{c.ConnectionCost}{(c.CollocationCost != 0 ? c.CollocationCost.ToString(CultureInfo.InvariantCulture) : "")})";
                 string tooltip = c.CollocationCost != 0
@@ -216,6 +301,7 @@ public partial class AdjustmentWindow : Window
                 candVms.Add(new CandidateRowVm($"{i + 1}.", segText, wWidth, cWidth, summary, tooltip));
             }
             CandidatesList.ItemsSource = candVms;
+            CandidatesCountText.Text = $"{candVms.Count} 件";
             if (candVms.Count > 0 && CandidatesList.SelectedIndex < 0)
                 CandidatesList.SelectedIndex = 0;
 
@@ -250,31 +336,44 @@ public partial class AdjustmentWindow : Window
             }
 
             List<WordKnob> knobs = editor.WordKnobs(_candidates, reading);
-            var surfaceCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (WordKnob k in knobs)
-                surfaceCounts[k.Surface] = surfaceCounts.GetValueOrDefault(k.Surface) + 1;
-
-            var accentBg = new SolidColorBrush(Color.FromArgb(30, 0, 120, 215));
-            _wordRows = knobs.Select(k =>
+            _allWordRows = knobs.Select(k =>
             {
-                bool hi = highlightedKeys.Contains(new WordKey(k.Reading, k.Surface));
+                bool inCandidate = highlightedKeys.Contains(new WordKey(k.Reading, k.Surface));
                 bool hasDifferentBase = k.BaseCost is int bc && bc != k.Cost;
+                bool isEdited = k.UserOverride || k.Deleted || k.BaseCost is null;
+
+                Brush dotBrush = k.Deleted
+                    ? DotRedBrush
+                    : (inCandidate ? DotCyanBrush : (isEdited ? DotAmberBrush : DotMutedBrush));
+
+                Brush cardBg = inCandidate && !k.Deleted ? SurfaceActiveBrush : SurfaceBrush;
+                Brush cardBorder = k.Deleted
+                    ? BorderRedBrush
+                    : (inCandidate ? BorderAccentBrush : (isEdited ? BorderAmberBrush : BorderDefaultBrush));
+
                 return new WordRowVm(
                     k,
                     DisplaySurface: k.Surface,
                     DisambiguatingReading: k.Reading,
-                    ReadingVisibility: surfaceCounts[k.Surface] > 1 ? Visibility.Visible : Visibility.Collapsed,
                     PosSummary: k.PosNames.Count > 0 ? string.Join(" / ", k.PosNames.Distinct().Take(2)) : "ユーザー追加（名詞,サ変接続）",
                     CostText: k.Cost.ToString(CultureInfo.InvariantCulture),
                     BaseCostDisplay: hasDifferentBase ? $"(元:{k.BaseCost})" : "",
                     BaseCostVisibility: hasDifferentBase ? Visibility.Visible : Visibility.Collapsed,
                     StrikeThrough: k.Deleted ? TextDecorations.Strikethrough : null,
                     DeleteToggleLabel: k.Deleted ? "復活" : "削除",
-                    CanReset: k.UserOverride || k.Deleted || k.BaseCost is null,
-                    HighlightBorderBrush: hi ? Brushes.DodgerBlue : Brushes.Transparent,
-                    HighlightBackground: hi ? accentBg : Brushes.Transparent);
+                    CanReset: isEdited,
+                    InSelectedCandidate: inCandidate,
+                    IsEdited: isEdited,
+                    StatusDotBrush: dotBrush,
+                    CardBackground: cardBg,
+                    CardBorderBrush: cardBorder,
+                    CardOpacity: k.Deleted ? 0.62 : 1.0,
+                    CostForeground: hasDifferentBase ? TextAmberBrush : TextPrimaryBrush,
+                    CostBorderBrush: hasDifferentBase ? BorderAmberBrush : BorderDefaultBrush);
             }).ToList();
-            WordsList.ItemsSource = _wordRows;
+
+            FilterWordsAll.Content = $"すべて ({_allWordRows.Count})";
+            ApplyWordFilter();
 
             // 2. Collocations pane
             List<string> choices = selected is not null ? editor.CollocationChoices([selected]) : [];
@@ -293,23 +392,40 @@ public partial class AdjustmentWindow : Window
                     matchedKeys.Add(mk);
             }
 
-            CollocationsList.ItemsSource = editor.Collocations.Select(e => new CollocationRowVm(
-                e,
-                e.Polarity.ToTitle(),
-                e.Polarity == CollocationPolarity.Positive ? $"{e.Left} → {e.Right}" : $"{e.Left} × {e.Right}",
-                e.Polarity == CollocationPolarity.Positive && matchedKeys.Contains(e.Key) ? "有効" : "")).ToList();
+            CollocationsList.ItemsSource = editor.Collocations.Select(e =>
+            {
+                bool isPos = e.Polarity == CollocationPolarity.Positive;
+                bool isActive = isPos && matchedKeys.Contains(e.Key);
+                return new CollocationRowVm(
+                    e,
+                    e.Polarity.ToTitle(),
+                    isPos ? $"{e.Left} → {e.Right}" : $"{e.Left} × {e.Right}",
+                    isActive ? Visibility.Visible : Visibility.Collapsed,
+                    isPos ? BadgeGreenBgBrush : BadgeRedBgBrush,
+                    isPos ? TextGreenBrush : TextRedBrush,
+                    isPos ? BorderGreenBrush : BorderRedBrush);
+            }).ToList();
 
             // 3. Connections pane
             if (selected is not null)
             {
                 List<ConnectionKnob> connKnobs = editor.ConnectionKnobs(selected);
-                ConnectionsList.ItemsSource = connKnobs.Select(ck => new ConnectionRowVm(
-                    ck,
-                    TransitionTitle: $"{ck.Left ?? "BOS"} → {ck.Right ?? "EOS"}",
-                    PosTransition: $"{ck.LeftPos} → {ck.RightPos}",
-                    CostDisplay: ck.BaseCost != ck.Cost ? $"{ck.Cost} (元:{ck.BaseCost})" : $"{ck.Cost}",
-                    DisableToggleLabel: ck.Disabled ? "復活" : "使わない",
-                    CanReset: ck.UserOverride || ck.Disabled)).ToList();
+                ConnectionsList.ItemsSource = connKnobs.Select(ck =>
+                {
+                    bool isEdited = ck.UserOverride || ck.Disabled;
+                    bool hasDiff = ck.BaseCost != ck.Cost;
+                    return new ConnectionRowVm(
+                        ck,
+                        TransitionTitle: $"{ck.Left ?? "BOS"} → {ck.Right ?? "EOS"}",
+                        PosTransition: $"{ck.LeftPos} → {ck.RightPos}",
+                        CostDisplay: hasDiff ? $"{ck.Cost} (元:{ck.BaseCost})" : $"{ck.Cost}",
+                        DisableToggleLabel: ck.Disabled ? "復活" : "使わない",
+                        CanReset: isEdited,
+                        StatusDotBrush: ck.Disabled ? DotRedBrush : (isEdited ? DotAmberBrush : DotMutedBrush),
+                        CardBorderBrush: ck.Disabled ? BorderRedBrush : (isEdited ? BorderAmberBrush : BorderDefaultBrush),
+                        CardOpacity: ck.Disabled ? 0.62 : 1.0,
+                        CostForeground: hasDiff ? TextAmberBrush : TextPrimaryBrush);
+                }).ToList();
             }
             else
             {
@@ -317,12 +433,29 @@ public partial class AdjustmentWindow : Window
             }
 
             int editedConnCount = editor.ConnectionEdits.Count;
-            ConnectionFooter.Text = $"※ 接続コストの編集は同じ品詞の組を通るすべての文に効きます（編集済み: {editedConnCount} 件）。大域的な影響は vimeu-eval --user で確認できます。";
+            int editedWordCount = _allWordRows.Count(r => r.IsEdited);
+            int totalEdits = editedWordCount + editor.Collocations.Count + editedConnCount;
+
+            ConnectionFooter.Text = $"接続コストの編集は同じ品詞の組を通るすべての文に効きます（編集済み: {editedConnCount} 件）。大域的な影響は vimeu-eval --user で確認できます。";
+            HeaderSubtitle.Text = $"{_candidates.Count} candidates · {totalEdits} user edits · vimeu.dic";
+            FooterStatusText.Text = $"{_candidates.Count} candidates · {totalEdits} edited";
         }
         finally
         {
             _isRefreshing = wasRefreshing;
         }
+    }
+
+    private void ApplyWordFilter()
+    {
+        IEnumerable<WordRowVm> filtered = _allWordRows;
+        if (FilterWordsSelected.IsChecked == true)
+            filtered = _allWordRows.Where(static r => r.InSelectedCandidate);
+        else if (FilterWordsEdited.IsChecked == true)
+            filtered = _allWordRows.Where(static r => r.IsEdited);
+
+        _wordRows = filtered.ToList();
+        WordsList.ItemsSource = _wordRows;
     }
 
     private void OnCandidateSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -367,7 +500,7 @@ public partial class AdjustmentWindow : Window
         if (!editor.CanIndexReading(r))
         {
             ErrorBanner.Text = "読みは辞書のかな文字（1〜16文字）で入力してください。";
-            ErrorBanner.Visibility = Visibility.Visible;
+            ErrorBannerContainer.Visibility = Visibility.Visible;
             return;
         }
         if (!int.TryParse(AddWordCostBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int cost))
@@ -567,6 +700,7 @@ public partial class AdjustmentWindow : Window
         ChkPartialStable.IsChecked = s.PartialCommit.RequiresStableCandidate;
         TxtPartialStableLength.Text = s.PartialCommit.StableLength.ToString(CultureInfo.InvariantCulture);
         ChkReconvertBackspace.IsChecked = s.ReconvertOnBackspaceAfterCommit;
+        LiveBadge.Visibility = s.LiveConversion ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnSaveSettingsClick(object sender, RoutedEventArgs e)
@@ -576,7 +710,7 @@ public partial class AdjustmentWindow : Window
             !TryParseInRange(TxtPartialLength.Text, PartialCommitSettings.MinLength, PartialCommitSettings.MaxLength, out int partialLen) ||
             !TryParseInRange(TxtPartialStableLength.Text, PartialCommitSettings.MinStableLength, PartialCommitSettings.MaxStableLength, out int stableLen))
         {
-            SettingsStatus.Foreground = Brushes.IndianRed;
+            SettingsStatus.Foreground = TextRedBrush;
             SettingsStatus.Text = "数値の範囲が不正です。";
             return;
         }
@@ -599,8 +733,9 @@ public partial class AdjustmentWindow : Window
         };
 
         _engine.Settings = updated;
-        SettingsStatus.Foreground = Brushes.SeaGreen;
-        SettingsStatus.Text = "保存しました。";
+        LiveBadge.Visibility = updated.LiveConversion ? Visibility.Visible : Visibility.Collapsed;
+        SettingsStatus.Foreground = TextGreenBrush;
+        SettingsStatus.Text = "✓ 保存しました";
     }
 
     private static bool TryParseInRange(string text, int min, int max, out int value) =>
@@ -619,7 +754,6 @@ public partial class AdjustmentWindow : Window
         WordKnob Knob,
         string DisplaySurface,
         string DisambiguatingReading,
-        Visibility ReadingVisibility,
         string PosSummary,
         string CostText,
         string BaseCostDisplay,
@@ -627,14 +761,23 @@ public partial class AdjustmentWindow : Window
         TextDecorationCollection? StrikeThrough,
         string DeleteToggleLabel,
         bool CanReset,
-        Brush HighlightBorderBrush,
-        Brush HighlightBackground);
+        bool InSelectedCandidate,
+        bool IsEdited,
+        Brush StatusDotBrush,
+        Brush CardBackground,
+        Brush CardBorderBrush,
+        double CardOpacity,
+        Brush CostForeground,
+        Brush CostBorderBrush);
 
     private sealed record CollocationRowVm(
         CollocationEdit Edit,
         string PolarityTitle,
         string PairText,
-        string ActiveBadge);
+        Visibility ActiveVisibility,
+        Brush PolarityBadgeBg,
+        Brush PolarityBadgeFg,
+        Brush PolarityBadgeBorder);
 
     private sealed record ConnectionRowVm(
         ConnectionKnob Knob,
@@ -642,5 +785,9 @@ public partial class AdjustmentWindow : Window
         string PosTransition,
         string CostDisplay,
         string DisableToggleLabel,
-        bool CanReset);
+        bool CanReset,
+        Brush StatusDotBrush,
+        Brush CardBorderBrush,
+        double CardOpacity,
+        Brush CostForeground);
 }
