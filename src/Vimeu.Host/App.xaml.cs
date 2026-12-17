@@ -30,10 +30,11 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        _engine = new HostEngine();
+        _engine = new HostEngine(deferDictionaryLoad: true);
         _sessionHost = new SessionHost(_engine, OpenAdjustmentWindowFromBackground);
         _pipeServer = new PipeServer(_sessionHost);
         _pipeServer.Start();
+        _ = Task.Run(() => _engine.EnsureDictionaryLoaded());
 
         SetupTrayIcon();
         _sessionHost.OpenStateChanged += OnOpenStateChanged;
@@ -153,6 +154,7 @@ public partial class App : System.Windows.Application
     public void ShowAdjustmentWindow(string? reading)
     {
         if (_engine is null) return;
+        _engine.EnsureDictionaryLoaded();
         if (_adjustmentWindow is null)
         {
             _adjustmentWindow = new AdjustmentWindow(_engine, hideOnClose: true);

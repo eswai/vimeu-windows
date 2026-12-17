@@ -73,6 +73,7 @@ public sealed class PipeServer : IDisposable
                     if (req.Kind == IpcRequestKind.SubscribeAsync)
                     {
                         subscribedSessionId = req.SessionId;
+                        bool? initialOpen = (req.Modifiers & IpcModifierFlags.HasOpenState) != 0 ? req.Flag : null;
                         _sessionHost.RegisterAsyncPush(subscribedSessionId, push =>
                         {
                             _ = Task.Run(async () =>
@@ -94,7 +95,7 @@ public sealed class PipeServer : IDisposable
                                 {
                                 }
                             }, ct);
-                        });
+                        }, initialOpen);
 
                         var ack = new IpcResponse(req.RequestId, IpcResponseKind.Ack, req.SessionId, HostProcessId: Environment.ProcessId);
                         await writeGate.WaitAsync(ct).ConfigureAwait(false);

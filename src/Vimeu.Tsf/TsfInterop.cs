@@ -108,6 +108,9 @@ public static class TsfConstants
     public const uint TF_IAS_NOQUERY = 0x1;
     public const uint TF_IAS_QUERYONLY = 0x2;
 
+    public const ulong TS_SD_READONLY = 0x1;
+    public const ulong TS_SD_LOADING = 0x2;
+
     public const int TF_CONVERSIONMODE_NATIVE = 0x0001;
     public const int TF_CONVERSIONMODE_FULLSHAPE = 0x0008;
     public const int TF_CONVERSIONMODE_ROMAN = 0x0010;

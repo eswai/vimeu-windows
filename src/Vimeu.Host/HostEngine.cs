@@ -12,6 +12,8 @@ namespace Vimeu.Host;
 public sealed class HostEngine : IDisposable
 {
     private readonly Lock _lock = new();
+    private readonly Lock _initLock = new();
+    private readonly string? _explicitDicPath;
     private readonly SettingsStore _settingsStore;
     private DicReader? _dicReader;
     private DictionaryEditor? _editor;
@@ -19,13 +21,30 @@ public sealed class HostEngine : IDisposable
     private VimeuSettings _settings;
     private string _lastConversionReading = "";
     private long _lastConversionReadingVersion;
+    private bool _dictionaryInitialized;
+    private bool _disposed;
 
     public string? DictionaryPath { get; private set; }
     public string UserDirectoryPath { get; }
     public string? LoadError { get; private set; }
 
-    public DictionaryEditor? Editor { get { lock (_lock) return _editor; } }
-    public PartialCommitBoundaryRules? BoundaryRules { get { lock (_lock) return _boundaryRules; } }
+    public DictionaryEditor? Editor
+    {
+        get
+        {
+            EnsureDictionaryLoaded();
+            lock (_lock) return _editor;
+        }
+    }
+
+    public PartialCommitBoundaryRules? BoundaryRules
+    {
+        get
+        {
+            EnsureDictionaryLoaded();
+            lock (_lock) return _boundaryRules;
+        }
+    }
 
     public VimeuSettings Settings
     {
@@ -51,32 +70,74 @@ public sealed class HostEngine : IDisposable
 
     public event Action<VimeuSettings>? SettingsChanged;
 
-    public HostEngine(string? explicitDicPath = null, string? explicitUserDir = null, string? explicitSettingsPath = null)
+    public HostEngine(
+        string? explicitDicPath = null,
+        string? explicitUserDir = null,
+        string? explicitSettingsPath = null,
+        bool deferDictionaryLoad = false)
     {
+        _explicitDicPath = explicitDicPath;
         UserDirectoryPath = explicitUserDir ?? UserDictionaryStore.DefaultDirectory();
         _settingsStore = new SettingsStore(explicitSettingsPath ?? SettingsStore.DefaultFilePath());
         _settings = _settingsStore.Load();
 
-        string? resolved = ResolveDictionaryPath(explicitDicPath);
-        if (resolved is null)
-        {
-            LoadError = "vimeu.dic が見つかりません。vimeu-dictbuild で辞書を生成してください。";
-            return;
-        }
+        if (!deferDictionaryLoad)
+            EnsureDictionaryLoaded();
+    }
 
-        try
+    public void EnsureDictionaryLoaded()
+    {
+        if (Volatile.Read(ref _dictionaryInitialized))
+            return;
+
+        lock (_initLock)
         {
-            _dicReader = new DicReader(resolved);
-            var store = new UserDictionaryStore(UserDirectoryPath);
-            _editor = new DictionaryEditor(_dicReader, store);
-            _boundaryRules = new PartialCommitBoundaryRules(_editor.Dictionary);
-            DictionaryPath = resolved;
-        }
-        catch (Exception ex)
-        {
-            LoadError = ex.Message;
-            _dicReader?.Dispose();
-            _dicReader = null;
+            if (_dictionaryInitialized || _disposed)
+                return;
+
+            string? resolved = ResolveDictionaryPath(_explicitDicPath);
+            if (resolved is null)
+            {
+                lock (_lock)
+                {
+                    LoadError = "vimeu.dic が見つかりません。vimeu-dictbuild で辞書を生成してください。";
+                    Volatile.Write(ref _dictionaryInitialized, true);
+                }
+                return;
+            }
+
+            DicReader? reader = null;
+            try
+            {
+                reader = new DicReader(resolved);
+                var store = new UserDictionaryStore(UserDirectoryPath);
+                var editor = new DictionaryEditor(reader, store);
+                var rules = new PartialCommitBoundaryRules(editor.Dictionary);
+
+                lock (_lock)
+                {
+                    if (_disposed)
+                    {
+                        reader.Dispose();
+                        return;
+                    }
+                    _dicReader = reader;
+                    _editor = editor;
+                    _boundaryRules = rules;
+                    DictionaryPath = resolved;
+                    LoadError = null;
+                    Volatile.Write(ref _dictionaryInitialized, true);
+                }
+            }
+            catch (Exception ex)
+            {
+                reader?.Dispose();
+                lock (_lock)
+                {
+                    LoadError = ex.Message;
+                    Volatile.Write(ref _dictionaryInitialized, true);
+                }
+            }
         }
     }
 
@@ -121,7 +182,15 @@ public sealed class HostEngine : IDisposable
 
     public void Dispose()
     {
-        _dicReader?.Dispose();
-        _dicReader = null;
+        DicReader? reader;
+        lock (_lock)
+        {
+            _disposed = true;
+            reader = _dicReader;
+            _dicReader = null;
+            _editor = null;
+            _boundaryRules = null;
+        }
+        reader?.Dispose();
     }
 }

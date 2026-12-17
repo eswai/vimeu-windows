@@ -49,11 +49,21 @@ public sealed class SessionHost : IDisposable
         _openAdjustmentWindow = openAdjustmentWindow;
     }
 
-    public void RegisterAsyncPush(ulong sessionId, Action<IpcResponse>? pushCallback)
+    public void RegisterAsyncPush(ulong sessionId, Action<IpcResponse>? pushCallback, bool? initialIsOpen = null)
     {
         ClientEntry entry = GetOrCreate(sessionId);
+        bool notifyChange = false;
         lock (entry.Gate)
+        {
             entry.AsyncPush = pushCallback;
+            if (initialIsOpen is bool isOpen && entry.Session.IsOpen != isOpen)
+            {
+                entry.Session.SetOpen(isOpen);
+                notifyChange = true;
+            }
+        }
+        if (notifyChange && initialIsOpen is bool changedOpen)
+            OpenStateChanged?.Invoke(changedOpen);
     }
 
     public IpcResponse HandleRequest(IpcRequest req)
@@ -81,52 +91,78 @@ public sealed class SessionHost : IDisposable
         }
 
         ClientEntry entry = GetOrCreate(req.SessionId);
+        bool? syncedOpenNotification = null;
+        IpcResponse response;
         lock (entry.Gate)
         {
             switch (req.Kind)
             {
                 case IpcRequestKind.TestKeyDown:
                 {
-                    bool willHandle = entry.Session.WillHandleKey(new ImeKeyEvent(req.VirtualKey, req.Character, (KeyModifiers)req.Modifiers));
-                    return new IpcResponse(req.RequestId, IpcResponseKind.TestKeyResult, req.SessionId, entry.Session.Generation, Handled: willHandle, HostProcessId: _hostPid);
+                    if ((req.Modifiers & IpcModifierFlags.HasOpenState) != 0 && entry.Session.IsOpen != req.Flag)
+                    {
+                        entry.Session.SetOpen(req.Flag);
+                        syncedOpenNotification = req.Flag;
+                    }
+                    var mods = (KeyModifiers)(req.Modifiers & IpcModifierFlags.KeyMask);
+                    bool willHandle = entry.Session.WillHandleKey(new ImeKeyEvent(req.VirtualKey, req.Character, mods));
+                    response = new IpcResponse(req.RequestId, IpcResponseKind.TestKeyResult, req.SessionId, entry.Session.Generation, Handled: willHandle, HostProcessId: _hostPid);
+                    break;
                 }
 
                 case IpcRequestKind.KeyDown:
                 {
-                    SessionAction action = entry.Session.HandleKeyDown(new ImeKeyEvent(req.VirtualKey, req.Character, (KeyModifiers)req.Modifiers));
-                    return ApplyAndBuildResponse(req.RequestId, req.SessionId, entry, action);
+                    if ((req.Modifiers & IpcModifierFlags.HasOpenState) != 0 && entry.Session.IsOpen != req.Flag)
+                    {
+                        entry.Session.SetOpen(req.Flag);
+                        syncedOpenNotification = req.Flag;
+                    }
+                    var mods = (KeyModifiers)(req.Modifiers & IpcModifierFlags.KeyMask);
+                    SessionAction action = entry.Session.HandleKeyDown(new ImeKeyEvent(req.VirtualKey, req.Character, mods));
+                    response = ApplyAndBuildResponse(req.RequestId, req.SessionId, entry, action);
+                    break;
                 }
 
                 case IpcRequestKind.ConfirmReconvert:
                 {
                     SessionAction action = entry.Session.ConfirmReconvert();
-                    return ApplyAndBuildResponse(req.RequestId, req.SessionId, entry, action);
+                    response = ApplyAndBuildResponse(req.RequestId, req.SessionId, entry, action);
+                    break;
                 }
 
                 case IpcRequestKind.CancelReconvert:
                     entry.Session.CancelReconvert();
-                    return new IpcResponse(req.RequestId, IpcResponseKind.Ack, req.SessionId, entry.Session.Generation, HostProcessId: _hostPid);
+                    response = new IpcResponse(req.RequestId, IpcResponseKind.Ack, req.SessionId, entry.Session.Generation, HostProcessId: _hostPid);
+                    break;
 
                 case IpcRequestKind.EndSession:
                 {
                     SessionAction action = entry.Session.EndSession(commit: req.Flag);
-                    return ApplyAndBuildResponse(req.RequestId, req.SessionId, entry, action);
+                    response = ApplyAndBuildResponse(req.RequestId, req.SessionId, entry, action);
+                    break;
                 }
 
                 case IpcRequestKind.FocusLost:
                     entry.CancelTimers();
                     entry.Session.OnFocusLostOrExternalTerminate();
-                    return new IpcResponse(req.RequestId, IpcResponseKind.Ack, req.SessionId, entry.Session.Generation, HideCandidates: true, HostProcessId: _hostPid);
+                    response = new IpcResponse(req.RequestId, IpcResponseKind.Ack, req.SessionId, entry.Session.Generation, HideCandidates: true, HostProcessId: _hostPid);
+                    break;
 
                 case IpcRequestKind.SetOpen:
                     entry.Session.SetOpen(req.Flag);
-                    OpenStateChanged?.Invoke(req.Flag);
-                    return new IpcResponse(req.RequestId, IpcResponseKind.Ack, req.SessionId, entry.Session.Generation, HostProcessId: _hostPid);
+                    syncedOpenNotification = req.Flag;
+                    response = new IpcResponse(req.RequestId, IpcResponseKind.Ack, req.SessionId, entry.Session.Generation, HostProcessId: _hostPid);
+                    break;
 
                 default:
-                    return new IpcResponse(req.RequestId, IpcResponseKind.Error, req.SessionId, ErrorMessage: $"Unknown request kind {req.Kind}");
+                    response = new IpcResponse(req.RequestId, IpcResponseKind.Error, req.SessionId, ErrorMessage: $"Unknown request kind {req.Kind}");
+                    break;
             }
         }
+
+        if (syncedOpenNotification is bool openNotify && response.OpenStateChanged is null)
+            OpenStateChanged?.Invoke(openNotify);
+        return response;
     }
 
     private IpcResponse ApplyAndBuildResponse(ulong requestId, ulong sessionId, ClientEntry entry, SessionAction action)

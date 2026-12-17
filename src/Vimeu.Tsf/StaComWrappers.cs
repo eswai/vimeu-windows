@@ -139,6 +139,26 @@ internal sealed class StaComWrappers : StrategyBasedComWrappers
         uint tid = StaComDispatcher.GetCurrentThreadId();
         return Strategies.GetOrAdd(tid, static _ => new StaIUnknownStrategy(StaComDispatcher.GetOrCreateForCurrentThread()));
     }
+
+    public static bool AreSameComObject(object? a, object? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+
+        if (!TryGetComInstance(a, out nint pA))
+            return false;
+        try
+        {
+            if (!TryGetComInstance(b, out nint pB))
+                return false;
+            Marshal.Release(pB);
+            return pA == pB;
+        }
+        finally
+        {
+            Marshal.Release(pA);
+        }
+    }
 }
 
 /// <summary>

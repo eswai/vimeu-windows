@@ -11,7 +11,11 @@ namespace Vimeu.Tsf;
 /// </summary>
 internal sealed class PipeClient : IDisposable
 {
-    private const int ConnectTimeoutMs = 50;
+    private const int ConnectTimeoutMs = 80;
+    private const int ColdStartConnectTimeoutMs = 400;
+    private const long LaunchCooldownMs = 3000;
+
+    private static long _lastHostLaunchTick = -LaunchCooldownMs;
 
     private readonly string _pipeName = VimeuPipeNames.GetCommandPipeName();
     private readonly Lock _cmdLock = new();
@@ -29,14 +33,19 @@ internal sealed class PipeClient : IDisposable
             if (_disposed) return null;
             ulong id = _nextRequestId++;
             IpcRequest tagged = req with { RequestId = id };
+            int timeoutMs = ConnectTimeoutMs;
 
             for (int attempt = 0; attempt < 2; attempt++)
             {
                 try
                 {
-                    if (!EnsureConnectedLocked())
+                    if (!EnsureConnectedLocked(timeoutMs))
                     {
-                        if (attempt == 0) TryLaunchHostIfNotRunning();
+                        if (attempt == 0 && req.Kind != IpcRequestKind.CloseSession && TryLaunchHostIfNotRunning())
+                        {
+                            timeoutMs = ColdStartConnectTimeoutMs;
+                            continue;
+                        }
                         return null;
                     }
 
@@ -64,7 +73,7 @@ internal sealed class PipeClient : IDisposable
         }
     }
 
-    public void StartAsyncSubscription(ulong sessionId, Action<IpcResponse> onPush)
+    public void StartAsyncSubscription(ulong sessionId, Func<bool> getIsOpen, Action<IpcResponse> onPush)
     {
         StopAsyncSubscription();
         _subCts = new CancellationTokenSource();
@@ -79,7 +88,12 @@ internal sealed class PipeClient : IDisposable
                 {
                     pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.None);
                     pipe.Connect(500);
-                    var subReq = new IpcRequest(1, IpcRequestKind.SubscribeAsync, SessionId: sessionId);
+                    var subReq = new IpcRequest(
+                        1,
+                        IpcRequestKind.SubscribeAsync,
+                        SessionId: sessionId,
+                        Modifiers: IpcModifierFlags.HasOpenState,
+                        Flag: getIsOpen());
                     IpcCodec.WriteFrame(pipe, IpcCodec.EncodeRequest(subReq));
 
                     // Read initial Ack
@@ -122,14 +136,14 @@ internal sealed class PipeClient : IDisposable
         _subThread = null;
     }
 
-    private bool EnsureConnectedLocked()
+    private bool EnsureConnectedLocked(int timeoutMs)
     {
         if (_cmdPipe is { IsConnected: true }) return true;
         ResetCommandPipeLocked();
         try
         {
             var pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.None);
-            pipe.Connect(ConnectTimeoutMs);
+            pipe.Connect(timeoutMs);
             _cmdPipe = pipe;
             return true;
         }
@@ -145,25 +159,32 @@ internal sealed class PipeClient : IDisposable
         _cmdPipe = null;
     }
 
-    private static unsafe void TryLaunchHostIfNotRunning()
+    private static unsafe bool TryLaunchHostIfNotRunning()
     {
+        long now = Environment.TickCount64;
+        long prev = Interlocked.Read(ref _lastHostLaunchTick);
+        if (now - prev < LaunchCooldownMs)
+            return false;
+        if (Interlocked.CompareExchange(ref _lastHostLaunchTick, now, prev) != prev)
+            return false;
+
         try
         {
             const uint GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS = 0x00000004;
             const uint GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT = 0x00000002;
             delegate* unmanaged<int> addr = &DllExports.DllCanUnloadNow;
             if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (nint)addr, out nint hMod))
-                return;
+                return false;
 
             char* pathBuf = stackalloc char[512];
             uint len = GetModuleFileNameW(hMod, pathBuf, 512);
-            if (len == 0 || len >= 512) return;
+            if (len == 0 || len >= 512) return false;
 
             string dllPath = new(pathBuf, 0, (int)len);
             string? dllDir = Path.GetDirectoryName(dllPath);
-            if (string.IsNullOrEmpty(dllDir)) return;
+            if (string.IsNullOrEmpty(dllDir)) return false;
             string hostExe = Path.Combine(dllDir, "VimeuHost.exe");
-            if (!File.Exists(hostExe)) return;
+            if (!File.Exists(hostExe)) return false;
 
             Process.Start(new ProcessStartInfo
             {
@@ -171,10 +192,12 @@ internal sealed class PipeClient : IDisposable
                 UseShellExecute = false,
                 CreateNoWindow = true,
             });
+            return true;
         }
         catch
         {
             // Expected to fail inside AppContainer sandboxes; host is started at user logon.
+            return false;
         }
     }
 

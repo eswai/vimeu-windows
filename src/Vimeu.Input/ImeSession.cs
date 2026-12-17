@@ -33,6 +33,7 @@ public static class VirtualKeys
     public const ushort OemPlus = 0xBB;   // ';' on JIS, '=' on US
     public const ushort Oem3 = 0xC0;      // '`' / '~' on US
     public const ushort OemAttn = 0xF0;   // Eisu / Alphanumeric (VK_DBE_ALPHANUMERIC)
+    public const ushort OemFinish = 0xF1; // Katakana (VK_DBE_KATAKANA)
     public const ushort OemCopy = 0xF2;   // Hiragana/Katakana
     public const ushort OemAuto = 0xF3;   // Hankaku/Zenkaku
     public const ushort OemEnlw = 0xF4;   // Hankaku/Zenkaku
@@ -912,6 +913,7 @@ public sealed class ImeSession
         key.VirtualKey is VirtualKeys.ImeOff or VirtualKeys.OemAttn;
 
     private static bool IsForceOnKey(ImeKeyEvent key) =>
-        key.Modifiers == KeyModifiers.None &&
-        key.VirtualKey is VirtualKeys.ImeOn or VirtualKeys.Kana or VirtualKeys.Convert or VirtualKeys.OemCopy;
+        (key.Modifiers == KeyModifiers.None &&
+         key.VirtualKey is VirtualKeys.ImeOn or VirtualKeys.Kana or VirtualKeys.Convert or VirtualKeys.OemCopy or VirtualKeys.OemFinish) ||
+        (key.Modifiers == KeyModifiers.Shift && key.VirtualKey == VirtualKeys.OemFinish);
 }

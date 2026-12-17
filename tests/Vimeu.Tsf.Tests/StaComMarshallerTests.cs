@@ -250,6 +250,241 @@ public sealed unsafe partial class StaComMarshallerTests
         }
     }
 
+    [Fact]
+    public void VimeuTextService_RecoversWhenOldTabRejectsEditSessionOrAutoCommittedBeforeFocusSwitch()
+    {
+        var tabA = new FakeTsfContext();
+        var tabB = new FakeTsfContext();
+        void* pA = StaComInterfaceMarshaller<ITfContext>.ConvertToUnmanaged(tabA);
+        void* pB = StaComInterfaceMarshaller<ITfContext>.ConvertToUnmanaged(tabB);
+
+        try
+        {
+            var rcwA = (ITfContext)StaComWrappers.Instance.GetOrCreateObjectForComInstance((nint)pA, CreateObjectFlags.None);
+            var rcwB = (ITfContext)StaComWrappers.Instance.GetOrCreateObjectForComInstance((nint)pB, CreateObjectFlags.None);
+            var docMgrA = new FakeDocumentMgr(rcwA);
+            var docMgrB = new FakeDocumentMgr(rcwB);
+
+            ulong gen = 1;
+            var tip = new VimeuTextService(req => req.Kind switch
+            {
+                // Simulate AutoCommit having already transitioned host to Direct: EndSession returns no CommitText/ClearComposition
+                IpcRequestKind.EndSession => new IpcResponse(req.RequestId, IpcResponseKind.SessionUpdate, req.SessionId, ++gen, HideCandidates: true),
+                IpcRequestKind.TestKeyDown => new IpcResponse(req.RequestId, IpcResponseKind.TestKeyResult, req.SessionId, gen, Handled: true),
+                IpcRequestKind.KeyDown => new IpcResponse(req.RequestId, IpcResponseKind.SessionUpdate, req.SessionId, ++gen, Handled: true, ComposingText: "か"),
+                _ => new IpcResponse(req.RequestId, IpcResponseKind.Ack, req.SessionId, gen),
+            });
+
+            _ = tip.ActivateEx(new FakeThreadMgr(rcwA), tid: 7, dwFlags: 0);
+            try
+            {
+                // Start composition in Tab A
+                InvokeApplyUpdate(tip, rcwA, new IpcResponse(1, IpcResponseKind.SessionUpdate, Generation: gen, Handled: true, ComposingText: "きょう"));
+                Assert.True(tabA.HasActiveComposition);
+                Assert.Equal("きょう", tabA.DocumentText);
+
+                // Tab A locks/detaches before focus moves to Tab B (simulating Edge tab close/navigation lock)
+                tabA.RejectEditSessions = true;
+                _ = tip.OnSetFocus(docMgrB, docMgrA);
+
+                // Typing in Tab B must NOT remain stuck on Tab A's zombie composition!
+                _ = tip.OnTestKeyDown(rcwB, 'K', 0, out int testEaten);
+                Assert.Equal(1, testEaten);
+                _ = tip.OnKeyDown(rcwB, 'K', 0, out int keyEaten);
+                Assert.Equal(1, keyEaten);
+
+                Assert.True(tabB.HasActiveComposition);
+                Assert.Equal("か", tabB.DocumentText);
+            }
+            finally
+            {
+                _ = tip.Deactivate();
+            }
+        }
+        finally
+        {
+            StaComInterfaceMarshaller<ITfContext>.Free(pB);
+            StaComInterfaceMarshaller<ITfContext>.Free(pA);
+        }
+    }
+
+    [Fact]
+    public void VimeuTextService_StaleOnCompositionTerminatedFromOldTabDoesNotBreakActiveTab()
+    {
+        var tabA = new FakeTsfContext();
+        var tabB = new FakeTsfContext();
+        void* pA = StaComInterfaceMarshaller<ITfContext>.ConvertToUnmanaged(tabA);
+        void* pB = StaComInterfaceMarshaller<ITfContext>.ConvertToUnmanaged(tabB);
+
+        try
+        {
+            var rcwA = (ITfContext)StaComWrappers.Instance.GetOrCreateObjectForComInstance((nint)pA, CreateObjectFlags.None);
+            var rcwB = (ITfContext)StaComWrappers.Instance.GetOrCreateObjectForComInstance((nint)pB, CreateObjectFlags.None);
+
+            int focusLostCount = 0;
+            ulong gen = 1;
+            var tip = new VimeuTextService(req =>
+            {
+                if (req.Kind == IpcRequestKind.FocusLost) focusLostCount++;
+                return req.Kind switch
+                {
+                    IpcRequestKind.EndSession => new IpcResponse(req.RequestId, IpcResponseKind.SessionUpdate, req.SessionId, ++gen, CommitText: "あ"),
+                    _ => new IpcResponse(req.RequestId, IpcResponseKind.Ack, req.SessionId, gen),
+                };
+            });
+
+            _ = tip.ActivateEx(new FakeThreadMgr(rcwA), tid: 7, dwFlags: 0);
+            try
+            {
+                InvokeApplyUpdate(tip, rcwA, new IpcResponse(1, IpcResponseKind.SessionUpdate, Generation: ++gen, Handled: true, ComposingText: "あ"));
+                ITfComposition? oldCompA = tabA.LastCreatedComposition;
+                Assert.NotNull(oldCompA);
+
+                // Context switches directly to Tab B without OnSetFocus, starting a new composition in Tab B
+                _ = tip.OnTestKeyDown(rcwB, 'K', 0, out _);
+                InvokeApplyUpdate(tip, rcwB, new IpcResponse(2, IpcResponseKind.SessionUpdate, Generation: ++gen, Handled: true, ComposingText: "か"));
+                Assert.True(tabB.HasActiveComposition);
+                Assert.Equal("か", tabB.DocumentText);
+
+                int beforeLateTerminate = focusLostCount;
+                // Late OnCompositionTerminated arrives for Tab A's old composition
+                _ = tip.OnCompositionTerminated(1, oldCompA!);
+                Assert.Equal(beforeLateTerminate, focusLostCount);
+
+                // Tab B's composition must remain intact and continue updating cleanly
+                InvokeApplyUpdate(tip, rcwB, new IpcResponse(3, IpcResponseKind.SessionUpdate, Generation: ++gen, Handled: true, ComposingText: "かな"));
+                Assert.True(tabB.HasActiveComposition);
+                Assert.Equal("かな", tabB.DocumentText);
+            }
+            finally
+            {
+                _ = tip.Deactivate();
+            }
+        }
+        finally
+        {
+            StaComInterfaceMarshaller<ITfContext>.Free(pB);
+            StaComInterfaceMarshaller<ITfContext>.Free(pA);
+        }
+    }
+
+    [Fact]
+    public void VimeuTextService_SkipsEmptyOrDisabledEdgeContextAndComposesAfterRealFocus()
+    {
+        var emptyEdgeCtx = new FakeTsfContext { IsEmptyContext = true };
+        var realInputCtx = new FakeTsfContext();
+        void* pEmpty = StaComInterfaceMarshaller<ITfContext>.ConvertToUnmanaged(emptyEdgeCtx);
+        void* pReal = StaComInterfaceMarshaller<ITfContext>.ConvertToUnmanaged(realInputCtx);
+
+        try
+        {
+            var rcwEmpty = (ITfContext)StaComWrappers.Instance.GetOrCreateObjectForComInstance((nint)pEmpty, CreateObjectFlags.None);
+            var rcwReal = (ITfContext)StaComWrappers.Instance.GetOrCreateObjectForComInstance((nint)pReal, CreateObjectFlags.None);
+
+            ulong gen = 1;
+            var tip = new VimeuTextService(req => req.Kind switch
+            {
+                IpcRequestKind.TestKeyDown => new IpcResponse(req.RequestId, IpcResponseKind.TestKeyResult, req.SessionId, gen, Handled: true),
+                IpcRequestKind.KeyDown => new IpcResponse(req.RequestId, IpcResponseKind.SessionUpdate, req.SessionId, ++gen, Handled: true, ComposingText: "あ"),
+                _ => new IpcResponse(req.RequestId, IpcResponseKind.Ack, req.SessionId, gen),
+            });
+
+            _ = tip.ActivateEx(new FakeThreadMgr(rcwEmpty), tid: 7, dwFlags: 0);
+            try
+            {
+                // Typing while Edge's empty_document_manager_ is focused at startup must NOT eat keys or start a ghost composition
+                _ = tip.OnTestKeyDown(rcwEmpty, 'A', 0, out int emptyTestEaten);
+                _ = tip.OnKeyDown(rcwEmpty, 'A', 0, out int emptyKeyEaten);
+                Assert.Equal(0, emptyTestEaten);
+                Assert.Equal(0, emptyKeyEaten);
+                Assert.False(emptyEdgeCtx.HasActiveComposition);
+
+                // Once Edge focuses the real TSFTextStore, kana composition works immediately
+                _ = tip.OnSetFocus(new FakeDocumentMgr(rcwReal), new FakeDocumentMgr(rcwEmpty));
+                _ = tip.OnTestKeyDown(rcwReal, 'A', 0, out int realTestEaten);
+                _ = tip.OnKeyDown(rcwReal, 'A', 0, out int realKeyEaten);
+                Assert.Equal(1, realTestEaten);
+                Assert.Equal(1, realKeyEaten);
+                Assert.True(realInputCtx.HasActiveComposition);
+                Assert.Equal("あ", realInputCtx.DocumentText);
+            }
+            finally
+            {
+                _ = tip.Deactivate();
+            }
+        }
+        finally
+        {
+            StaComInterfaceMarshaller<ITfContext>.Free(pReal);
+            StaComInterfaceMarshaller<ITfContext>.Free(pEmpty);
+        }
+    }
+
+    [Fact]
+    public void VimeuTextService_InitializesEmptyCompartmentAndSelfHealsLostStartupOpenState()
+    {
+        var ctx = new FakeTsfContext();
+        void* pCtx = StaComInterfaceMarshaller<ITfContext>.ConvertToUnmanaged(ctx);
+        try
+        {
+            var rcwCtx = (ITfContext)StaComWrappers.Instance.GetOrCreateObjectForComInstance((nint)pCtx, CreateObjectFlags.None);
+
+            // Part 1: Uninitialized compartment (S_FALSE / VT_EMPTY) gets initialized to 1 (Open) on ActivateEx
+            var uninitThreadMgr = new FakeThreadMgr(rcwCtx, initialOpenCloseState: null);
+            var tip1 = new VimeuTextService(req => new IpcResponse(req.RequestId, IpcResponseKind.Ack, req.SessionId));
+            _ = tip1.ActivateEx(uninitThreadMgr, tid: 7, dwFlags: 0);
+            Assert.Equal(1, uninitThreadMgr.OpenCloseCompartment.CurrentValue);
+            _ = tip1.Deactivate();
+
+            // Part 2: Compartment starts at 0 (Closed 'A' mode) while Host was unreachable during ActivateEx
+            var closedThreadMgr = new FakeThreadMgr(rcwCtx, initialOpenCloseState: 0);
+            bool reachable = false;
+            bool hostSessionIsOpen = true; // Host defaults new sessions to true!
+
+            var tip2 = new VimeuTextService(req =>
+            {
+                if (!reachable) return null; // Host still booting during ActivateEx!
+
+                if ((req.Modifiers & IpcModifierFlags.HasOpenState) != 0)
+                    hostSessionIsOpen = req.Flag;
+
+                if (req.Kind == IpcRequestKind.TestKeyDown && req.VirtualKey == 0x16 /* VK_IME_ON */)
+                    return new IpcResponse(req.RequestId, IpcResponseKind.TestKeyResult, req.SessionId, 1, Handled: true);
+
+                if (req.Kind == IpcRequestKind.KeyDown && req.VirtualKey == 0x16 /* VK_IME_ON */)
+                {
+                    // Because HasOpenState synced hostSessionIsOpen=false first, VK_IME_ON transitions false -> true!
+                    bool? changed = !hostSessionIsOpen ? true : null;
+                    hostSessionIsOpen = true;
+                    return new IpcResponse(req.RequestId, IpcResponseKind.SessionUpdate, req.SessionId, 2, Handled: true, OpenStateChanged: changed);
+                }
+                return new IpcResponse(req.RequestId, IpcResponseKind.Ack, req.SessionId);
+            });
+
+            _ = tip2.ActivateEx(closedThreadMgr, tid: 7, dwFlags: 0);
+            try
+            {
+                // Host finishes booting after ActivateEx
+                reachable = true;
+
+                // Pressing dedicated VK_IME_ON (0x16) syncs Flag=false to host and wakes TIP to Open (1)!
+                _ = tip2.OnTestKeyDown(rcwCtx, 0x16, 0, out int wakeTestEaten);
+                _ = tip2.OnKeyDown(rcwCtx, 0x16, 0, out int wakeKeyEaten);
+                Assert.Equal(1, wakeTestEaten);
+                Assert.Equal(1, wakeKeyEaten);
+                Assert.Equal(1, closedThreadMgr.OpenCloseCompartment.CurrentValue);
+            }
+            finally
+            {
+                _ = tip2.Deactivate();
+            }
+        }
+        finally
+        {
+            StaComInterfaceMarshaller<ITfContext>.Free(pCtx);
+        }
+    }
+
     private static void InvokeApplyUpdate(VimeuTextService tip, ITfContext ctx, IpcResponse response)
     {
         var session = new TestEditSession(ec =>
@@ -273,9 +508,36 @@ public sealed unsafe partial class StaComMarshallerTests
     }
 
     [GeneratedComClass]
-    private sealed partial class FakeThreadMgr(ITfContext topCtx) : ITfThreadMgr
+    private sealed partial class FakeCompartment(int? initialValue = null) : ITfCompartment
+    {
+        public int? CurrentValue { get; set; } = initialValue;
+
+        public int SetValue(uint tid, in VariantInt32 pvarValue)
+        {
+            if (pvarValue.Vt == VariantInt32.VtI4)
+                CurrentValue = pvarValue.IntVal;
+            return TsfConstants.S_OK;
+        }
+
+        public int GetValue(out VariantInt32 pvarValue)
+        {
+            if (CurrentValue is int val)
+            {
+                pvarValue = VariantInt32.FromInt32(val);
+                return TsfConstants.S_OK;
+            }
+            pvarValue = default;
+            return TsfConstants.S_FALSE;
+        }
+    }
+
+    [GeneratedComClass]
+    private sealed partial class FakeThreadMgr(ITfContext topCtx, int? initialOpenCloseState = 1) : ITfThreadMgr, ITfCompartmentMgr
     {
         private readonly FakeDocumentMgr _docMgr = new(topCtx);
+        public FakeCompartment OpenCloseCompartment { get; } = new(initialOpenCloseState);
+        public FakeCompartment ConversionModeCompartment { get; } = new(0);
+
         public int Activate(out uint ptid) { ptid = 7; return TsfConstants.S_OK; }
         public int Deactivate() => TsfConstants.S_OK;
         public int CreateDocumentMgr(out nint ppdim) { ppdim = 0; return TsfConstants.E_NOTIMPL; }
@@ -286,7 +548,25 @@ public sealed unsafe partial class StaComMarshallerTests
         public int IsThreadFocus(out int pfThreadFocus) { pfThreadFocus = 1; return TsfConstants.S_OK; }
         public int GetFunctionProvider(in Guid clsid, out nint ppFuncProv) { ppFuncProv = 0; return TsfConstants.E_NOTIMPL; }
         public int EnumFunctionProviders(out nint ppEnum) { ppEnum = 0; return TsfConstants.E_NOTIMPL; }
-        public int GetGlobalCompartment(out ITfCompartmentMgr ppCompMgr) { ppCompMgr = null!; return TsfConstants.E_NOTIMPL; }
+        public int GetGlobalCompartment(out ITfCompartmentMgr ppCompMgr) { ppCompMgr = this; return TsfConstants.S_OK; }
+
+        public int GetCompartment(in Guid rguid, out ITfCompartment ppcomp)
+        {
+            if (rguid == VimeuGuids.CompartmentKeyboardOpenClose)
+            {
+                ppcomp = OpenCloseCompartment;
+                return TsfConstants.S_OK;
+            }
+            if (rguid == VimeuGuids.CompartmentKeyboardInputModeConversion)
+            {
+                ppcomp = ConversionModeCompartment;
+                return TsfConstants.S_OK;
+            }
+            ppcomp = null!;
+            return TsfConstants.E_NOINTERFACE;
+        }
+        public int ClearCompartment(uint tid, in Guid rguid) => TsfConstants.S_OK;
+        public int EnumCompartments(out nint ppEnum) { ppEnum = 0; return TsfConstants.E_NOTIMPL; }
     }
 
     [GeneratedComClass]
@@ -306,10 +586,15 @@ public sealed unsafe partial class StaComMarshallerTests
     }
 
     [GeneratedComClass]
-    private sealed partial class FakeTsfContext : ITfContext, ITfInsertAtSelection, ITfContextComposition
+    private sealed partial class FakeTsfContext : ITfContext, ITfInsertAtSelection, ITfContextComposition, ITfCompartmentMgr
     {
         public string DocumentText { get; set; } = "";
         public bool HasActiveComposition { get; set; }
+        public bool RejectEditSessions { get; set; }
+        public bool IsKeyboardDisabled { get; set; }
+        public bool IsEmptyContext { get; set; }
+        public ulong DynamicStatusFlags { get; set; }
+        public ITfComposition? LastCreatedComposition { get; private set; }
         public int CaretPos { get; set; }
         private readonly FakeProperty _prop = new();
 
@@ -329,6 +614,11 @@ public sealed unsafe partial class StaComMarshallerTests
 
         public int RequestEditSession(uint tid, ITfEditSession pes, uint dwFlags, out int phrSession)
         {
+            if (RejectEditSessions)
+            {
+                phrSession = TsfConstants.E_FAIL;
+                return TsfConstants.S_OK;
+            }
             phrSession = pes.DoEditSession(1);
             return TsfConstants.S_OK;
         }
@@ -359,6 +649,7 @@ public sealed unsafe partial class StaComMarshallerTests
             try
             {
                 ppComposition = (ITfComposition)StaComWrappers.Instance.GetOrCreateObjectForComInstance(pUnk, CreateObjectFlags.None);
+                LastCreatedComposition = ppComposition;
             }
             finally
             {
@@ -387,7 +678,24 @@ public sealed unsafe partial class StaComMarshallerTests
         public int GetEnd(uint ec, out ITfRange ppEnd) { ppEnd = WrapRangeAsNonUnwrappedRcw(new FakeRange(this, DocumentText.Length, DocumentText.Length)); return TsfConstants.S_OK; }
         public int GetActiveView(out ITfContextView? ppView) { ppView = null; return TsfConstants.E_NOTIMPL; }
         public int EnumViews(out nint ppEnum) { ppEnum = 0; return TsfConstants.E_NOTIMPL; }
-        public int GetStatus(out ulong pdcs) { pdcs = 0; return TsfConstants.S_OK; }
+        public int GetStatus(out ulong pdcs) { pdcs = DynamicStatusFlags; return TsfConstants.S_OK; }
+        public int GetCompartment(in Guid rguid, out ITfCompartment ppcomp)
+        {
+            if (rguid == VimeuGuids.CompartmentKeyboardDisabled)
+            {
+                ppcomp = new FakeCompartment(IsKeyboardDisabled ? 1 : 0);
+                return TsfConstants.S_OK;
+            }
+            if (rguid == VimeuGuids.CompartmentEmptyContext)
+            {
+                ppcomp = new FakeCompartment(IsEmptyContext ? 1 : 0);
+                return TsfConstants.S_OK;
+            }
+            ppcomp = null!;
+            return TsfConstants.E_NOINTERFACE;
+        }
+        public int ClearCompartment(uint tid, in Guid rguid) => TsfConstants.S_OK;
+        public int EnumCompartments(out nint ppEnum) { ppEnum = 0; return TsfConstants.E_NOTIMPL; }
         public int GetProperty(in Guid guidProp, out ITfProperty? ppProp)
         {
             nint pUnk = StaComWrappers.Instance.GetOrCreateComInterfaceForObject(_prop, CreateComInterfaceFlags.None);

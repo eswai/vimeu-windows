@@ -40,6 +40,16 @@ public enum IpcResponseKind : byte
     Error = 255,
 }
 
+public static class IpcModifierFlags
+{
+    public const byte KeyMask = 0x0F;
+    /// <summary>
+    /// Set on <see cref="IpcRequest.Modifiers"/> by updated TSF clients to indicate
+    /// <see cref="IpcRequest.Flag"/> carries the client thread's authoritative IME Open/Close state.
+    /// </summary>
+    public const byte HasOpenState = 0x80;
+}
+
 public readonly record struct IpcRequest(
     ulong RequestId,
     IpcRequestKind Kind,

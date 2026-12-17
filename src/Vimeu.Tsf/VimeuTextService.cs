@@ -23,6 +23,7 @@ public sealed partial class VimeuTextService :
 
     private readonly ulong _sessionId = (ulong)(((long)Environment.ProcessId << 24) ^ Interlocked.Increment(ref _nextSessionCounter));
     private readonly ConcurrentQueue<IpcResponse> _pendingAsyncUpdates = new();
+    private readonly Func<IpcRequest, IpcResponse?>? _ipcOverride;
 
     private ITfThreadMgr? _threadMgr;
     private uint _clientId;
@@ -33,11 +34,24 @@ public sealed partial class VimeuTextService :
     private ITfLangBarItemMgr? _langBarMgr;
     private LangBarIndicator? _langBarIndicator;
     private ITfComposition? _composition;
+    private ITfContext? _compositionContext;
     private ITfContext? _focusedContext;
     private PipeClient? _pipe;
     private CandidateWindow? _candidateWindow;
     private bool _isOpen = true;
     private ulong _lastAppliedGeneration;
+
+    public VimeuTextService()
+    {
+    }
+
+    internal VimeuTextService(Func<IpcRequest, IpcResponse?> ipcOverride)
+    {
+        _ipcOverride = ipcOverride;
+    }
+
+    private IpcResponse? SendIpc(IpcRequest req) =>
+        _ipcOverride is not null ? _ipcOverride(req) : _pipe?.Send(req);
 
     // ── ITfDisplayAttributeProvider ─────────────────────────────────────────
 
@@ -111,12 +125,15 @@ public sealed partial class VimeuTextService :
         _clientId = tid;
 
         _candidateWindow = new CandidateWindow(ProcessPendingAsyncUpdates);
-        _pipe = new PipeClient();
-        _pipe.StartAsyncSubscription(_sessionId, push =>
+        if (_ipcOverride is null)
         {
-            _pendingAsyncUpdates.Enqueue(push);
-            _candidateWindow?.PostAsyncNotification();
-        });
+            _pipe = new PipeClient();
+            _pipe.StartAsyncSubscription(_sessionId, () => _isOpen, push =>
+            {
+                _pendingAsyncUpdates.Enqueue(push);
+                _candidateWindow?.PostAsyncNotification();
+            });
+        }
 
         // Advise ThreadMgrEventSink
         if (ptim is ITfSource source)
@@ -182,10 +199,12 @@ public sealed partial class VimeuTextService :
         }
 
         _composition = null;
+        _compositionContext = null;
         _focusedContext = null;
         _threadMgr = null;
+        ClearPendingAsyncUpdates();
 
-        _pipe?.Send(new IpcRequest(0, IpcRequestKind.CloseSession, SessionId: _sessionId));
+        SendIpc(new IpcRequest(0, IpcRequestKind.CloseSession, SessionId: _sessionId));
         _pipe?.Dispose();
         _pipe = null;
 
@@ -203,15 +222,21 @@ public sealed partial class VimeuTextService :
 
     public int OnSetFocus(ITfDocumentMgr? pdimFocus, ITfDocumentMgr? pdimPrevFocus)
     {
-        if (_focusedContext is not null && _composition is not null)
+        ITfContext? prevCtx = _compositionContext ?? _focusedContext;
+        ITfComposition? prevComp = _composition;
+        _composition = null;
+        _compositionContext = null;
+        ClearPendingAsyncUpdates();
+        _candidateWindow?.Hide();
+
+        if (prevComp is not null)
         {
-            IpcResponse? res = _pipe?.Send(new IpcRequest(0, IpcRequestKind.EndSession, SessionId: _sessionId, Flag: true));
-            if (res is not null)
-                RunEditSession(_focusedContext, ec => ApplyUpdate(ec, _focusedContext, res));
+            IpcResponse? res = SendIpc(new IpcRequest(0, IpcRequestKind.EndSession, SessionId: _sessionId, Flag: true));
+            if (prevCtx is not null)
+                TerminateCompositionOnContext(prevCtx, prevComp, res?.CommitText);
         }
 
-        _candidateWindow?.Hide();
-        _pipe?.Send(new IpcRequest(0, IpcRequestKind.FocusLost, SessionId: _sessionId));
+        SendIpc(new IpcRequest(0, IpcRequestKind.FocusLost, SessionId: _sessionId));
         _focusedContext = null;
         if (pdimFocus is not null)
             _ = pdimFocus.GetTop(out _focusedContext);
@@ -220,7 +245,23 @@ public sealed partial class VimeuTextService :
     }
 
     public int OnPushContext(ITfContext pic) => TsfConstants.S_OK;
-    public int OnPopContext(ITfContext pic) => TsfConstants.S_OK;
+
+    public int OnPopContext(ITfContext pic)
+    {
+        if (_compositionContext is not null && StaComWrappers.AreSameComObject(_compositionContext, pic))
+        {
+            _composition = null;
+            _compositionContext = null;
+            ClearPendingAsyncUpdates();
+            _candidateWindow?.Hide();
+            SendIpc(new IpcRequest(0, IpcRequestKind.FocusLost, SessionId: _sessionId));
+        }
+        if (_focusedContext is not null && StaComWrappers.AreSameComObject(_focusedContext, pic))
+        {
+            _focusedContext = null;
+        }
+        return TsfConstants.S_OK;
+    }
 
     // ── ITfKeyEventSink ─────────────────────────────────────────────────────
 
@@ -229,15 +270,20 @@ public sealed partial class VimeuTextService :
     public int OnTestKeyDown(ITfContext pic, nuint wParam, nint lParam, out int pfEaten)
     {
         pfEaten = 0;
-        _focusedContext = pic;
+        EnsureActiveContext(pic);
 
         (ushort vk, char? ch, byte mods) = TranslateKey(wParam, lParam);
         // Fast path when IME is OFF and key is neither Ctrl+; nor IME toggle key
         if (!_isOpen && !IsPossibleWakeKey(vk, mods))
             return TsfConstants.S_OK;
 
-        IpcResponse? res = _pipe?.Send(new IpcRequest(
-            0, IpcRequestKind.TestKeyDown, _sessionId, vk, ch, mods));
+        // Never start or continue compositions in disabled / empty / read-only contexts (e.g. Edge empty_document_manager_)
+        if (IsContextCompositionDisabled(pic) && !IsGlobalOrModeKey(vk, mods))
+            return TsfConstants.S_OK;
+
+        IpcResponse? res = SendIpc(new IpcRequest(
+            0, IpcRequestKind.TestKeyDown, _sessionId, vk, ch,
+            (byte)(mods | IpcModifierFlags.HasOpenState), Flag: _isOpen));
         if (res is { Handled: true })
             pfEaten = 1;
         return TsfConstants.S_OK;
@@ -252,21 +298,25 @@ public sealed partial class VimeuTextService :
     public int OnKeyDown(ITfContext pic, nuint wParam, nint lParam, out int pfEaten)
     {
         pfEaten = 0;
-        _focusedContext = pic;
+        EnsureActiveContext(pic);
 
         (ushort vk, char? ch, byte mods) = TranslateKey(wParam, lParam);
         if (!_isOpen && !IsPossibleWakeKey(vk, mods))
             return TsfConstants.S_OK;
 
-        IpcResponse? res = _pipe?.Send(new IpcRequest(
-            0, IpcRequestKind.KeyDown, _sessionId, vk, ch, mods));
+        if (IsContextCompositionDisabled(pic) && !IsGlobalOrModeKey(vk, mods))
+            return TsfConstants.S_OK;
+
+        IpcResponse? res = SendIpc(new IpcRequest(
+            0, IpcRequestKind.KeyDown, _sessionId, vk, ch,
+            (byte)(mods | IpcModifierFlags.HasOpenState), Flag: _isOpen));
         if (res is null) return TsfConstants.S_OK;
 
         bool eaten = res.Handled;
         if (res.PendingReconvertExpectedText is string expected)
         {
             bool reconverted = false;
-            RunEditSession(pic, ec => reconverted = TryReconvertBeforeCaret(ec, pic, expected));
+            _ = TryRunEditSession(pic, ec => reconverted = TryReconvertBeforeCaret(ec, pic, expected));
             eaten = reconverted;
         }
         else
@@ -280,7 +330,7 @@ public sealed partial class VimeuTextService :
             if (NeedsEditSession(res))
             {
                 IpcResponse captured = res;
-                RunEditSession(pic, ec =>
+                bool scheduled = TryRunEditSession(pic, ec =>
                 {
                     DrainPendingAsyncUpdates(ec, pic, captured.Generation);
                     if (captured.Generation >= _lastAppliedGeneration)
@@ -289,6 +339,16 @@ public sealed partial class VimeuTextService :
                         ApplyUpdate(ec, pic, captured);
                     }
                 }, allowAsync: true);
+
+                if (!scheduled)
+                {
+                    _composition = null;
+                    _compositionContext = null;
+                    ClearPendingAsyncUpdates();
+                    _candidateWindow?.Hide();
+                    SendIpc(new IpcRequest(0, IpcRequestKind.FocusLost, SessionId: _sessionId));
+                    eaten = false;
+                }
             }
             else
             {
@@ -319,9 +379,22 @@ public sealed partial class VimeuTextService :
 
     public int OnCompositionTerminated(uint ecWrite, ITfComposition pComposition)
     {
-        _composition = null;
-        _candidateWindow?.Hide();
-        _pipe?.Send(new IpcRequest(0, IpcRequestKind.FocusLost, SessionId: _sessionId));
+        if (pComposition.GetRange(out ITfRange? range) == TsfConstants.S_OK &&
+            range is not null &&
+            range.GetContext(out ITfContext? ctx) == TsfConstants.S_OK &&
+            ctx is not null)
+        {
+            ClearDisplayAttribute(ecWrite, ctx, range);
+        }
+
+        if (_composition is not null && StaComWrappers.AreSameComObject(_composition, pComposition))
+        {
+            _composition = null;
+            _compositionContext = null;
+            ClearPendingAsyncUpdates();
+            _candidateWindow?.Hide();
+            SendIpc(new IpcRequest(0, IpcRequestKind.FocusLost, SessionId: _sessionId));
+        }
         return TsfConstants.S_OK;
     }
 
@@ -336,13 +409,27 @@ public sealed partial class VimeuTextService :
 
     // ── Async Push Handling (Live Conversion / Partial Commit / Auto-Commit) ─
 
+    internal void EnqueueAsyncPushForTest(IpcResponse push) => _pendingAsyncUpdates.Enqueue(push);
+
+    private void ClearPendingAsyncUpdates()
+    {
+        while (_pendingAsyncUpdates.TryDequeue(out _)) { }
+    }
+
     private void ProcessPendingAsyncUpdates()
     {
         StaComDispatcher.DrainCurrentThread();
-        if (_pendingAsyncUpdates.IsEmpty || _focusedContext is not ITfContext ctx)
+        if (_pendingAsyncUpdates.IsEmpty)
             return;
 
-        RunEditSession(ctx, ec => DrainPendingAsyncUpdates(ec, ctx), allowAsync: true);
+        ITfContext? targetCtx = _compositionContext ?? _focusedContext;
+        if (targetCtx is null)
+        {
+            ClearPendingAsyncUpdates();
+            return;
+        }
+
+        _ = TryRunEditSession(targetCtx, ec => DrainPendingAsyncUpdates(ec, targetCtx), allowAsync: true);
     }
 
     private void DrainPendingAsyncUpdates(uint ec, ITfContext ctx, ulong maxGeneration = ulong.MaxValue)
@@ -361,40 +448,155 @@ public sealed partial class VimeuTextService :
         }
     }
 
-    // ── TSF EditSession Execution ───────────────────────────────────────────
+    // ── Context & TSF EditSession Execution ─────────────────────────────────
 
-    private void RunEditSession(ITfContext context, Action<uint> work, bool allowAsync = false)
+    private void EnsureActiveContext(ITfContext pic)
+    {
+        if (_composition is not null &&
+            _compositionContext is not null &&
+            !StaComWrappers.AreSameComObject(_compositionContext, pic))
+        {
+            ITfContext oldCtx = _compositionContext;
+            ITfComposition oldComp = _composition;
+            _composition = null;
+            _compositionContext = null;
+            ClearPendingAsyncUpdates();
+            _candidateWindow?.Hide();
+
+            IpcResponse? res = SendIpc(new IpcRequest(0, IpcRequestKind.EndSession, SessionId: _sessionId, Flag: true));
+            TerminateCompositionOnContext(oldCtx, oldComp, res?.CommitText);
+            SendIpc(new IpcRequest(0, IpcRequestKind.FocusLost, SessionId: _sessionId));
+        }
+        _focusedContext = pic;
+    }
+
+    private unsafe void TerminateCompositionOnContext(ITfContext oldCtx, ITfComposition oldComp, string? commitText)
+    {
+        _ = TryRunEditSession(oldCtx, ec =>
+        {
+            if (oldComp.GetRange(out ITfRange? compRange) == TsfConstants.S_OK && compRange is not null)
+            {
+                ClearDisplayAttribute(ec, oldCtx, compRange);
+                if (commitText is not null)
+                {
+                    fixed (char* pText = commitText)
+                        _ = compRange.SetText(ec, 0, pText, commitText.Length);
+                }
+            }
+            _ = oldComp.EndComposition(ec);
+        }, allowAsync: true);
+    }
+
+    internal static bool IsContextCompositionDisabled(ITfContext? pic)
+    {
+        if (pic is null) return true;
+
+        if (pic.GetStatus(out ulong status) == TsfConstants.S_OK &&
+            (status & (TsfConstants.TS_SD_READONLY | TsfConstants.TS_SD_LOADING)) != 0)
+        {
+            return true;
+        }
+
+        if (pic is ITfCompartmentMgr compMgr)
+        {
+            if (compMgr.GetCompartment(in VimeuGuids.CompartmentKeyboardDisabled, out ITfCompartment? disabledComp) == TsfConstants.S_OK &&
+                disabledComp is not null &&
+                disabledComp.GetValue(out VariantInt32 dv) == TsfConstants.S_OK &&
+                dv.Vt == VariantInt32.VtI4 &&
+                dv.IntVal != 0)
+            {
+                return true;
+            }
+
+            if (compMgr.GetCompartment(in VimeuGuids.CompartmentEmptyContext, out ITfCompartment? emptyComp) == TsfConstants.S_OK &&
+                emptyComp is not null &&
+                emptyComp.GetValue(out VariantInt32 ev) == TsfConstants.S_OK &&
+                ev.Vt == VariantInt32.VtI4 &&
+                ev.IntVal != 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryRunEditSession(ITfContext context, Action<uint> work, bool allowAsync = false)
     {
         var session = new LambdaEditSession(work);
         uint flags = (allowAsync ? TsfConstants.TF_ES_ASYNCDONTCARE : TsfConstants.TF_ES_SYNC) | TsfConstants.TF_ES_READWRITE;
-        _ = context.RequestEditSession(_clientId, session, flags, out _);
+        int hr = context.RequestEditSession(_clientId, session, flags, out int hrSession);
+        return hr == TsfConstants.S_OK && hrSession >= 0;
+    }
+
+    private bool TryGetValidCompositionRange(ITfContext context, out ITfComposition? comp, out ITfRange? range)
+    {
+        comp = null;
+        range = null;
+        if (_composition is null)
+            return false;
+
+        if (_compositionContext is not null && !StaComWrappers.AreSameComObject(_compositionContext, context))
+        {
+            _composition = null;
+            _compositionContext = null;
+            return false;
+        }
+
+        if (_composition.GetRange(out ITfRange? r) != TsfConstants.S_OK || r is null)
+        {
+            _composition = null;
+            _compositionContext = null;
+            return false;
+        }
+
+        if (r.GetContext(out ITfContext? rangeCtx) == TsfConstants.S_OK &&
+            rangeCtx is not null &&
+            !StaComWrappers.AreSameComObject(rangeCtx, context))
+        {
+            _composition = null;
+            _compositionContext = null;
+            return false;
+        }
+
+        comp = _composition;
+        range = r;
+        return true;
     }
 
     private unsafe void ApplyUpdate(uint ec, ITfContext context, IpcResponse res)
     {
         if (res.CommitText is string commitText)
         {
-            if (_composition is not null && _composition.GetRange(out ITfRange? compRange) == TsfConstants.S_OK && compRange is not null)
+            bool committedViaComposition = false;
+            if (TryGetValidCompositionRange(context, out ITfComposition? comp, out ITfRange? compRange) &&
+                comp is not null && compRange is not null)
             {
                 ClearDisplayAttribute(ec, context, compRange);
+                int hrSet;
                 fixed (char* pText = commitText)
-                    _ = compRange.SetText(ec, 0, pText, commitText.Length);
+                    hrSet = compRange.SetText(ec, 0, pText, commitText.Length);
 
                 ITfRange? endCaret = null;
-                if (compRange.Clone(out ITfRange cloned) == TsfConstants.S_OK)
+                if (hrSet == TsfConstants.S_OK && compRange.Clone(out ITfRange cloned) == TsfConstants.S_OK)
                 {
                     _ = cloned.Collapse(ec, 1 /* TF_ANCHOR_END */);
                     endCaret = cloned;
                 }
 
-                ITfComposition comp = _composition;
                 _composition = null;
+                _compositionContext = null;
                 _ = comp.EndComposition(ec);
 
-                if (endCaret is not null)
-                    SetCaretToRange(ec, context, endCaret);
+                if (hrSet == TsfConstants.S_OK)
+                {
+                    committedViaComposition = true;
+                    if (endCaret is not null)
+                        SetCaretToRange(ec, context, endCaret);
+                }
             }
-            else if (context is ITfInsertAtSelection insertAtSel)
+
+            if (!committedViaComposition && context is ITfInsertAtSelection insertAtSel)
             {
                 fixed (char* pText = commitText)
                 {
@@ -410,23 +612,43 @@ public sealed partial class VimeuTextService :
 
         if (res.ClearComposition && _composition is not null)
         {
-            if (_composition.GetRange(out ITfRange? compRange) == TsfConstants.S_OK && compRange is not null)
+            if (TryGetValidCompositionRange(context, out ITfComposition? comp, out ITfRange? compRange) &&
+                comp is not null)
             {
-                ClearDisplayAttribute(ec, context, compRange);
-                char empty = '\0';
-                _ = compRange.SetText(ec, 0, &empty, 0);
+                if (compRange is not null)
+                {
+                    ClearDisplayAttribute(ec, context, compRange);
+                    char empty = '\0';
+                    _ = compRange.SetText(ec, 0, &empty, 0);
+                }
+                _composition = null;
+                _compositionContext = null;
+                _ = comp.EndComposition(ec);
             }
-            ITfComposition comp = _composition;
-            _composition = null;
-            _ = comp.EndComposition(ec);
+            else
+            {
+                _composition = null;
+                _compositionContext = null;
+            }
         }
 
         if (res.ComposingText is string composingText)
         {
-            ITfRange? range = null;
-            if (_composition is not null)
+            _ = TryGetValidCompositionRange(context, out _, out ITfRange? range);
+
+            bool textWritten = false;
+            if (range is not null)
             {
-                _ = _composition.GetRange(out range);
+                fixed (char* pText = composingText)
+                    textWritten = range.SetText(ec, 0, pText, composingText.Length) == TsfConstants.S_OK;
+
+                if (!textWritten)
+                {
+                    // Existing composition became invalid externally without OnCompositionTerminated; start fresh.
+                    _composition = null;
+                    _compositionContext = null;
+                    range = null;
+                }
             }
 
             if (range is null &&
@@ -439,17 +661,18 @@ public sealed partial class VimeuTextService :
                     if (ctxComp.StartComposition(ec, queryRange, this, out ITfComposition? newComp) == TsfConstants.S_OK && newComp is not null)
                     {
                         _composition = newComp;
-                        SetCaretToRange(ec, context, queryRange);
-                        _ = newComp.GetRange(out range);
+                        _compositionContext = context;
+                        if (newComp.GetRange(out range) == TsfConstants.S_OK && range is not null)
+                        {
+                            fixed (char* pText = composingText)
+                                textWritten = range.SetText(ec, 0, pText, composingText.Length) == TsfConstants.S_OK;
+                        }
                     }
                 }
             }
 
-            if (range is not null)
+            if (range is not null && textWritten)
             {
-                fixed (char* pText = composingText)
-                    _ = range.SetText(ec, 0, pText, composingText.Length);
-
                 // Dotted underline while Composing, solid underline while Converting (candidates open)
                 uint attrAtom = res.Candidates is not null ? _convertedAttrAtom : _inputAttrAtom;
                 ApplyDisplayAttribute(ec, context, range, attrAtom);
@@ -483,7 +706,7 @@ public sealed partial class VimeuTextService :
         if (context.GetSelection(ec, TsfConstants.TF_DEFAULT_SELECTION, 1, out TfSelection sel, out uint fetched) != TsfConstants.S_OK ||
             fetched == 0 || sel.Range == 0)
         {
-            _pipe?.Send(new IpcRequest(0, IpcRequestKind.CancelReconvert, SessionId: _sessionId));
+            SendIpc(new IpcRequest(0, IpcRequestKind.CancelReconvert, SessionId: _sessionId));
             return false;
         }
 
@@ -492,7 +715,7 @@ public sealed partial class VimeuTextService :
         {
             if (selRange.IsEmpty(ec, out int isEmpty) != TsfConstants.S_OK || isEmpty == 0)
             {
-                _pipe?.Send(new IpcRequest(0, IpcRequestKind.CancelReconvert, SessionId: _sessionId));
+                SendIpc(new IpcRequest(0, IpcRequestKind.CancelReconvert, SessionId: _sessionId));
                 return false;
             }
 
@@ -502,7 +725,7 @@ public sealed partial class VimeuTextService :
             if (checkRange.ShiftStart(ec, -expected.Length, out int shifted, 0) != TsfConstants.S_OK ||
                 Math.Abs(shifted) != expected.Length)
             {
-                _pipe?.Send(new IpcRequest(0, IpcRequestKind.CancelReconvert, SessionId: _sessionId));
+                SendIpc(new IpcRequest(0, IpcRequestKind.CancelReconvert, SessionId: _sessionId));
                 return false;
             }
 
@@ -512,25 +735,26 @@ public sealed partial class VimeuTextService :
             {
                 if (checkRange.GetText(ec, 0, pBuf, (uint)buf.Length, out readLen) != TsfConstants.S_OK)
                 {
-                    _pipe?.Send(new IpcRequest(0, IpcRequestKind.CancelReconvert, SessionId: _sessionId));
+                    SendIpc(new IpcRequest(0, IpcRequestKind.CancelReconvert, SessionId: _sessionId));
                     return false;
                 }
             }
 
             if (readLen != expected.Length || !buf.AsSpan().SequenceEqual(expected.AsSpan()))
             {
-                _pipe?.Send(new IpcRequest(0, IpcRequestKind.CancelReconvert, SessionId: _sessionId));
+                SendIpc(new IpcRequest(0, IpcRequestKind.CancelReconvert, SessionId: _sessionId));
                 return false;
             }
 
             // Confirmed match! Start a TSF composition directly over the committed range.
-            IpcResponse? restored = _pipe?.Send(new IpcRequest(0, IpcRequestKind.ConfirmReconvert, SessionId: _sessionId));
+            IpcResponse? restored = SendIpc(new IpcRequest(0, IpcRequestKind.ConfirmReconvert, SessionId: _sessionId));
             if (restored is null || context is not ITfContextComposition ctxComp)
                 return false;
 
             if (ctxComp.StartComposition(ec, checkRange, this, out ITfComposition? newComp) == TsfConstants.S_OK && newComp is not null)
             {
                 _composition = newComp;
+                _compositionContext = context;
                 _lastAppliedGeneration = restored.Generation;
                 ApplyUpdate(ec, context, restored);
                 return true;
@@ -583,9 +807,15 @@ public sealed partial class VimeuTextService :
         if (comp.GetValue(out VariantInt32 val) == TsfConstants.S_OK && val.Vt == VariantInt32.VtI4)
         {
             _isOpen = val.IntVal != 0;
-            _pipe?.Send(new IpcRequest(0, IpcRequestKind.SetOpen, SessionId: _sessionId, Flag: _isOpen));
-            _langBarIndicator?.NotifyUpdated();
         }
+        else
+        {
+            // Compartment is uninitialized (S_FALSE / VT_EMPTY) on this thread: initialize it to match _isOpen.
+            WriteOpenCloseCompartment(_isOpen);
+        }
+
+        SendIpc(new IpcRequest(0, IpcRequestKind.SetOpen, SessionId: _sessionId, Flag: _isOpen));
+        _langBarIndicator?.NotifyUpdated();
     }
 
     private void InitLangBarIndicator()
@@ -602,14 +832,24 @@ public sealed partial class VimeuTextService :
     private void ToggleOpenFromLangBar()
     {
         bool next = !_isOpen;
-        if (!next && _focusedContext is not null && _composition is not null)
+        if (!next)
         {
-            IpcResponse? res = _pipe?.Send(new IpcRequest(0, IpcRequestKind.EndSession, SessionId: _sessionId, Flag: true));
-            if (res is not null)
-                RunEditSession(_focusedContext, ec => ApplyUpdate(ec, _focusedContext, res));
+            ITfContext? prevCtx = _compositionContext ?? _focusedContext;
+            ITfComposition? prevComp = _composition;
+            _composition = null;
+            _compositionContext = null;
+            ClearPendingAsyncUpdates();
+            _candidateWindow?.Hide();
+
+            if (prevComp is not null)
+            {
+                IpcResponse? res = SendIpc(new IpcRequest(0, IpcRequestKind.EndSession, SessionId: _sessionId, Flag: true));
+                if (prevCtx is not null)
+                    TerminateCompositionOnContext(prevCtx, prevComp, res?.CommitText);
+            }
         }
         _isOpen = next;
-        _pipe?.Send(new IpcRequest(0, IpcRequestKind.SetOpen, SessionId: _sessionId, Flag: next));
+        SendIpc(new IpcRequest(0, IpcRequestKind.SetOpen, SessionId: _sessionId, Flag: next));
         WriteOpenCloseCompartment(next);
         _langBarIndicator?.NotifyUpdated();
     }
@@ -641,6 +881,8 @@ public sealed partial class VimeuTextService :
 
     private static unsafe (ushort Vk, char? Ch, byte Mods) TranslateKey(nuint wParam, nint lParam)
     {
+        const uint MENU_FLAG_DO_NOT_CHANGE_STATE = 0x00000004;
+
         ushort vk = (ushort)(wParam & 0xFFFF);
         byte* kbState = stackalloc byte[256];
         _ = GetKeyboardState(kbState);
@@ -656,19 +898,37 @@ public sealed partial class VimeuTextService :
         // Clear Ctrl/Alt temporarily so Ctrl+; resolves to ';' cleanly across JIS & US layouts.
         byte savedCtrl = kbState[0x11];
         byte savedAlt = kbState[0x12];
+        byte savedLCtrl = kbState[0xA2];
+        byte savedRCtrl = kbState[0xA3];
+        byte savedLAlt = kbState[0xA4];
+        byte savedRAlt = kbState[0xA5];
         kbState[0x11] = 0;
         kbState[0x12] = 0;
-        int count = ToUnicode(vk, scanCode, kbState, chars, 4, 0);
+        kbState[0xA2] = 0;
+        kbState[0xA3] = 0;
+        kbState[0xA4] = 0;
+        kbState[0xA5] = 0;
+        int count = ToUnicode(vk, scanCode, kbState, chars, 4, MENU_FLAG_DO_NOT_CHANGE_STATE);
         kbState[0x11] = savedCtrl;
         kbState[0x12] = savedAlt;
+        kbState[0xA2] = savedLCtrl;
+        kbState[0xA3] = savedRCtrl;
+        kbState[0xA4] = savedLAlt;
+        kbState[0xA5] = savedRAlt;
 
         char? ch = count == 1 ? chars[0] : null;
         return (vk, ch, mods);
     }
 
     private static bool IsPossibleWakeKey(ushort vk, byte mods) =>
-        vk is 0x15 or 0x16 or 0x19 or 0x1A or 0x1C or 0xF0 or 0xF2 or 0xF3 or 0xF4 or 0xC0 or 0xBA or 0xBB ||
+        vk is 0x15 or 0x16 or 0x19 or 0x1A or 0x1C or 0xF0 or 0xF1 or 0xF2 or 0xF3 or 0xF4 or 0xC0 or 0xBA or 0xBB ||
         (mods & (1 << 1)) != 0;
+
+    private bool IsGlobalOrModeKey(ushort vk, byte mods) =>
+        vk is 0x15 or 0x16 or 0x19 or 0x1A or 0xF0 or 0xF1 or 0xF2 or 0xF3 or 0xF4 ||
+        (vk == 0xC0 && mods == (1 << 2)) ||
+        (mods == (1 << 1) && vk is 0xBA or 0xBB) ||
+        (!_isOpen && vk == 0x1C && mods == 0);
 
     [DllImport("ole32.dll")]
     private static extern int CoCreateInstance(in Guid rclsid, nint pUnkOuter, uint dwClsContext, in Guid riid, out nint ppv);

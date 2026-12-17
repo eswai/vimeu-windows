@@ -30,6 +30,8 @@ public static class VimeuGuids
 
     // Standard TSF Compartments
     public static readonly Guid CompartmentKeyboardOpenClose = new("58273AAD-01BB-4164-95C6-755BA0B5162D");
+    public static readonly Guid CompartmentKeyboardDisabled = new("71A5B253-1951-466B-9FBC-9C8808FA84F2");
+    public static readonly Guid CompartmentEmptyContext = new("D7487DBF-804E-41C5-894D-AD96FD4EEA13");
     public static readonly Guid CompartmentKeyboardInputModeConversion = new("CCF05DD8-4A87-11D7-A6E2-00065B84435C");
 
     // IIDs
